@@ -1,0 +1,50 @@
+name: LastIndex
+options:
+  deploymentTarget:
+    visionOS: "2.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: 1
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  LastIndex:
+    type: application
+    platform: visionOS
+    sources:
+      - Game
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.afloresescarcega.LastIndex
+        PRODUCT_NAME: LastIndex
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSHandsTrackingUsageDescription: "Let the Cistern make ripples and droplets where your fingers touch the water. You can play without hand tracking."
+        INFOPLIST_KEY_CFBundleDisplayName: The Last Index
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsMultipleScenes: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: 7
+        CODE_SIGN_STYLE: Automatic
+  PassageTests:
+    type: bundle.ui-testing
+    platform: visionOS
+    sources: [PassageTests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.afloresescarcega.LastIndex.PassageTests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: LastIndex
+    dependencies:
+      - target: LastIndex
+schemes:
+  LastIndex:
+    build:
+      targets:
+        LastIndex: all
+        PassageTests: [test]
+    test:
+      targets:
+        - PassageTests
