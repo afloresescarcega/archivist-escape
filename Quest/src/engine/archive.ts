@@ -146,7 +146,9 @@ export class Archive {
 
   static fromJSON(data: ArchiveData): Archive | null {
     if (typeof data !== 'object' || data == null) return null
-    if (!(data.chapter in Chapter) || ![0, 1, 2].includes(data.measure) || ![0, 1, 2].includes(data.bodyStep)) {
+    const validChapter =
+      Number.isInteger(data.chapter) && data.chapter >= Chapter.scriptorium && data.chapter <= Chapter.escaped
+    if (!validChapter || ![0, 1, 2].includes(data.measure) || ![0, 1, 2].includes(data.bodyStep)) {
       return null
     }
     if (!['cradle', 'hand', 'middle', 'receiver'].includes(data.site)) return null

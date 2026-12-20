@@ -116,9 +116,9 @@ export class Wave {
   height(p: UV): number {
     const r = this.radius
     const d2 = uvDistanceSq(p, this.center)
-    if (!(d2 < (r + 0.16) * (r + 0.16))) return 0
+    if (d2 >= (r + 0.16) * (r + 0.16)) return 0
     const offset = Math.sqrt(d2) - r
-    if (!(offset > -0.32)) return 0
+    if (offset <= -0.32) return 0
     const phase = offset * 10
     const envelope = Math.max(0, 1 - Math.abs(phase + 0.8) / 2.4)
     return Math.cos(phase * 2.6) * envelope * this.strength * this.decay * 0.052

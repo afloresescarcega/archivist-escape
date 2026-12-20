@@ -43,7 +43,9 @@ export function drawConsole(p: Painter, session: Session): number {
   p.inscription(label, padX, y + 20, 15)
   const labelWidth = p.inscriptionWidth(label, 15)
   p.text(chapterInfo.title(game.chapter), padX + labelWidth + 12, y + 21, { size: 25, family: 'serif', weight: 500 })
-  const tag = game.sealed ? 'STORED' : isRoom(game.chapter) ? chapterInfo.archive(game.chapter).toUpperCase() : 'PELAGOS'
+  let tag = 'PELAGOS'
+  if (game.sealed) tag = 'STORED'
+  else if (isRoom(game.chapter)) tag = chapterInfo.archive(game.chapter).toUpperCase()
   const tagWidth = p.measure(tag, 14, 'mono', 500, 1.5)
   p.text(tag, W - padX, y + 20, { size: 14, family: 'mono', weight: 500, color: COLORS.tide, tracking: 1.5, align: 'right' })
   const crystalWidth = 13 * 2 + 4 * 15 + 3 * 7

@@ -42,6 +42,21 @@ export type Icon =
   | 'speaker'
   | 'mute'
 
+interface Fills {
+  rest: string
+  hovered: string
+  pressed: string
+}
+
+function fill(state: { hovered: boolean; pressed: boolean }, fills: Fills) {
+  if (state.pressed) return fills.pressed
+  return state.hovered ? fills.hovered : fills.rest
+}
+
+const PRIMARY_FILLS: Fills = { rest: COLORS.gold, hovered: 'rgb(255, 222, 168)', pressed: 'rgb(222, 176, 104)' }
+const COMMAND_FILLS: Fills = { rest: 'rgba(255,255,255,0.13)', hovered: 'rgba(255,255,255,0.24)', pressed: 'rgba(255,255,255,0.08)' }
+const ROUND_FILLS: Fills = { rest: 'rgba(255,255,255,0.13)', hovered: 'rgba(255,255,255,0.26)', pressed: 'rgba(255,255,255,0.08)' }
+
 export interface Button {
   id: string
   x: number
@@ -195,9 +210,9 @@ export class Painter {
     this.roundRect(x, y, w, h, h / 2)
     const alpha = enabled && !this.dimmed ? 1 : 0.4
     if (opts.primary) {
-      c.fillStyle = state.pressed ? 'rgb(222, 176, 104)' : state.hovered ? 'rgb(255, 222, 168)' : COLORS.gold
+      c.fillStyle = fill(state, PRIMARY_FILLS)
     } else {
-      c.fillStyle = state.pressed ? 'rgba(255,255,255,0.08)' : state.hovered ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.13)'
+      c.fillStyle = fill(state, COMMAND_FILLS)
     }
     c.globalAlpha = alpha
     c.fill()
@@ -222,7 +237,7 @@ export class Painter {
     c.globalAlpha = alpha
     c.beginPath()
     c.arc(x + d / 2, y + d / 2, d / 2, 0, Math.PI * 2)
-    c.fillStyle = state.pressed ? 'rgba(255,255,255,0.08)' : state.hovered ? 'rgba(255,255,255,0.26)' : 'rgba(255,255,255,0.13)'
+    c.fillStyle = fill(state, ROUND_FILLS)
     c.fill()
     if (state.hovered) {
       c.strokeStyle = 'rgba(255, 245, 221, 0.6)'
@@ -453,8 +468,8 @@ export class Panel {
   readonly mesh: THREE.Mesh
   readonly canvas: HTMLCanvasElement
   readonly painter: Painter
-  private texture: THREE.CanvasTexture
-  private material: THREE.MeshBasicMaterial
+  private readonly texture: THREE.CanvasTexture
+  private readonly material: THREE.MeshBasicMaterial
   private contentHeight = 1
   private signature = ''
 
@@ -462,7 +477,7 @@ export class Panel {
     readonly name: string,
     readonly widthPt: number,
     readonly maxHeightPt: number,
-    private draw: (p: Painter) => number,
+    private readonly draw: (p: Painter) => number,
     overlay = false,
   ) {
     this.canvas = document.createElement('canvas')

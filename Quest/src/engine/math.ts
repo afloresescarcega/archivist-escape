@@ -26,7 +26,7 @@ export const lengthSq = (a: V) => dot(a, a)
 export const normalize = (a: V): V => mul(a, 1 / length(a))
 export const distance = (a: V, b: V) => length(sub(a, b))
 export const distanceSq = (a: V, b: V) => lengthSq(sub(a, b))
-export const mix = (a: V, b: V, t: number): V => add(a, mul(sub(b, a), t))
+export const mix = (from: V, to: V, t: number): V => add(from, mul(sub(to, from), t))
 export const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x))
 export const clampV = (p: V, lo: V, hi: V): V => [
   clamp(p[0], lo[0], hi[0]),
@@ -69,12 +69,12 @@ export class Q {
   }
 
   mul(b: Q): Q {
-    const a = this
+    const { x, y, z, w } = this
     return new Q(
-      a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
-      a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-      a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
-      a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+      w * b.x + x * b.w + y * b.z - z * b.y,
+      w * b.y - x * b.z + y * b.w + z * b.x,
+      w * b.z + x * b.y - y * b.x + z * b.w,
+      w * b.w - x * b.x - y * b.y - z * b.z,
     )
   }
 

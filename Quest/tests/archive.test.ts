@@ -105,4 +105,7 @@ test('saved games round-trip and reject damage', () => {
   const restored = Archive.fromJSON(JSON.parse(JSON.stringify(game)))!
   expect(restored.equals(game)).toBe(true)
   expect(Archive.fromJSON({ ...game.toJSON(), bodyStep: 7 })).toBeNull()
+  for (const chapter of ['table', 'toString', 'constructor', -1, 6, 2.5, '2'] as unknown[]) {
+    expect(Archive.fromJSON({ ...game.toJSON(), chapter: chapter as Chapter })).toBeNull()
+  }
 })

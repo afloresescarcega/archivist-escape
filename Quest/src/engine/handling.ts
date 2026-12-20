@@ -60,7 +60,7 @@ export class Grip {
   target(position: V, game: Archive): Site | null {
     if (!this.moved || game.site !== 'hand' || !isRoom(game.chapter) || game.sealed) return null
     // The inspection position sits in front of the cradle from the viewer's perspective.
-    if (!(distanceSq(position, Layout.socket('hand')) > 0.14 * 0.14)) return null
+    if (distanceSq(position, Layout.socket('hand')) <= 0.14 * 0.14) return null
     const depth = -position[2]
     if (!(depth > 0.87 && position[1] > -0.38)) return null
     let nearest: Site | null = null

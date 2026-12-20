@@ -27,18 +27,18 @@ function batch(material: THREE.Material, build: (w: Workshop) => void): THREE.Me
 
 export class PassageScene {
   readonly root = new THREE.Group()
-  private corridor = new THREE.Group()
-  private mouth: THREE.Mesh
-  private rim: THREE.Mesh
-  private first: THREE.Mesh
-  private second: THREE.Mesh
-  private cords: THREE.Mesh
-  private memories: THREE.Mesh[]
-  private sparks: THREE.Mesh
-  private lights: THREE.Mesh
-  private beacon: THREE.Mesh
-  private city: THREE.Mesh
-  private aura: THREE.Mesh
+  private readonly corridor = new THREE.Group()
+  private readonly mouth: THREE.Mesh
+  private readonly rim: THREE.Mesh
+  private readonly first: THREE.Mesh
+  private readonly second: THREE.Mesh
+  private readonly cords: THREE.Mesh
+  private readonly memories: THREE.Mesh[]
+  private readonly sparks: THREE.Mesh
+  private readonly lights: THREE.Mesh
+  private readonly beacon: THREE.Mesh
+  private readonly city: THREE.Mesh
+  private readonly aura: THREE.Mesh
   private entry: V = Layout.arch
   private departure = new THREE.Quaternion()
   private arrival = new THREE.Quaternion()
@@ -146,9 +146,9 @@ export class Crossing {
   time: PassageClock
 
   constructor(
-    private source: Gallery,
+    private readonly source: Gallery,
     chapter: Chapter,
-    private scenery: PassageScene | null,
+    private readonly scenery: PassageScene | null,
   ) {
     source.targetsEnabled = false
     this.time = new PassageClock(scenery == null)

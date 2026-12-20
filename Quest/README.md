@@ -6,7 +6,7 @@ The port reuses the original assets directly. Vite serves `../Game/Resources`, s
 
 ## Play on a Quest 3
 
-You need Node 20 or later on a computer on the same Wi-Fi network as the headset.
+You need Node 22.12 or later on a computer on the same Wi-Fi network as the headset.
 
 ```sh
 cd Quest

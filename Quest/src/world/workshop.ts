@@ -167,14 +167,14 @@ export class Workshop {
     let prev = FRONT
     for (let i = 1; i <= sides; i++) {
       const next = radial((TAU * i) / sides)
-      const a = add(lower, mul(prev, radius))
-      const b = add(lower, mul(next, radius))
-      const d = add(upper, mul(prev, top))
-      const c = add(upper, mul(next, top))
-      this.face(a, b, c, d, finish)
+      const lowPrev = add(lower, mul(prev, radius))
+      const lowNext = add(lower, mul(next, radius))
+      const highPrev = add(upper, mul(prev, top))
+      const highNext = add(upper, mul(next, top))
+      this.face(lowPrev, lowNext, highNext, highPrev, finish)
       if (caps) {
-        this.face(d, c, upper, upper, finish)
-        if (opts.top === undefined) this.face(b, a, lower, lower, finish)
+        this.face(highPrev, highNext, upper, upper, finish)
+        if (opts.top === undefined) this.face(lowNext, lowPrev, lower, lower, finish)
       }
       prev = next
     }
@@ -218,10 +218,10 @@ export class Workshop {
     const north = add(at, mul(UP, height))
     const south = sub(at, mul(UP, height))
     for (let i = 0; i < sides; i++) {
-      const a = add(at, mul(radial((TAU * i) / sides), radius))
-      const b = add(at, mul(radial((TAU * (i + 1)) / sides), radius))
-      this.face(a, b, north, north, finish, (i % 3) - 1)
-      this.face(b, a, south, south, finish, (i % 3) - 2)
+      const rim0 = add(at, mul(radial((TAU * i) / sides), radius))
+      const rim1 = add(at, mul(radial((TAU * (i + 1)) / sides), radius))
+      this.face(rim0, rim1, north, north, finish, (i % 3) - 1)
+      this.face(rim1, rim0, south, south, finish, (i % 3) - 2)
     }
   }
 

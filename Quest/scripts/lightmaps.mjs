@@ -12,7 +12,7 @@ const output = new URL('../lightmaps/', import.meta.url).pathname
 const scratch = mkdtempSync(join(tmpdir(), 'last-index-'))
 for (let i = 0; i < 5; i++) {
   const raw = join(scratch, `Vault${i}.bin`)
-  execFileSync('compression_tool', ['-decode', '-a', 'lzfse', '-i', join(resources, `Vault${i}.uvmap`), '-o', raw])
+  execFileSync('/usr/bin/compression_tool', ['-decode', '-a', 'lzfse', '-i', join(resources, `Vault${i}.uvmap`), '-o', raw])
   const packed = gzipSync(readFileSync(raw), { level: 9 })
   writeFileSync(join(output, `Vault${i}.uvz`), packed)
   console.log(`Vault${i}.uvz  ${packed.length} bytes`)

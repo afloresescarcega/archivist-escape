@@ -16,7 +16,7 @@ class Emitter {
   local: V = [0, 0, -1]
 
   constructor(
-    private context: AudioContext,
+    private readonly context: AudioContext,
     destination: AudioNode,
     level = 0,
   ) {
@@ -70,14 +70,14 @@ class Emitter {
 
 export class Soundscape {
   readonly context: AudioContext
-  private master: GainNode
-  private buffers = new Map<string, AudioBuffer>()
-  private cues = new Map<Cue, Emitter>()
-  private voices: Emitter[] = []
-  private pools: Emitter[] = []
+  private readonly master: GainNode
+  private readonly buffers = new Map<string, AudioBuffer>()
+  private readonly cues = new Map<Cue, Emitter>()
+  private readonly voices: Emitter[] = []
+  private readonly pools: Emitter[] = []
   private cursor = 0
   private music: AudioBufferSourceNode | null = null
-  private musicGain: GainNode
+  private readonly musicGain: GainNode
   private enabled = false
   private flooded = false
   private inverted = false
@@ -159,20 +159,15 @@ export class Soundscape {
     const forward = new THREE.Vector3(0, 0, -1).transformDirection(m)
     const up = new THREE.Vector3(0, 1, 0).transformDirection(m)
     const t = this.context.currentTime
-    if (listener.positionX) {
-      listener.positionX.setValueAtTime(position.x, t)
-      listener.positionY.setValueAtTime(position.y, t)
-      listener.positionZ.setValueAtTime(position.z, t)
-      listener.forwardX.setValueAtTime(forward.x, t)
-      listener.forwardY.setValueAtTime(forward.y, t)
-      listener.forwardZ.setValueAtTime(forward.z, t)
-      listener.upX.setValueAtTime(up.x, t)
-      listener.upY.setValueAtTime(up.y, t)
-      listener.upZ.setValueAtTime(up.z, t)
-    } else {
-      listener.setPosition(position.x, position.y, position.z)
-      listener.setOrientation(forward.x, forward.y, forward.z, up.x, up.y, up.z)
-    }
+    listener.positionX.setValueAtTime(position.x, t)
+    listener.positionY.setValueAtTime(position.y, t)
+    listener.positionZ.setValueAtTime(position.z, t)
+    listener.forwardX.setValueAtTime(forward.x, t)
+    listener.forwardY.setValueAtTime(forward.y, t)
+    listener.forwardZ.setValueAtTime(forward.z, t)
+    listener.upX.setValueAtTime(up.x, t)
+    listener.upY.setValueAtTime(up.y, t)
+    listener.upZ.setValueAtTime(up.z, t)
     for (const e of [...this.cues.values(), ...this.voices, ...this.pools]) {
       if (e.playing) e.place(this.world(e.local))
     }

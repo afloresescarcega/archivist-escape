@@ -18,7 +18,7 @@ function manifest(): Plugin {
       orientation: 'landscape',
       background_color: '#061518',
       theme_color: '#061518',
-      icons: icons.map((name) => ({ src: `icons/${name}`, sizes: name.match(/\d+/)![0] + 'x' + name.match(/\d+/)![0], type: 'image/png', purpose: 'any' })),
+      icons: icons.map((name) => ({ src: `icons/${name}`, sizes: `${/\d+/.exec(name)![0]}x${/\d+/.exec(name)![0]}`, type: 'image/png', purpose: 'any' })),
     },
     null,
     2,

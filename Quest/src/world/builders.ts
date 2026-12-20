@@ -787,7 +787,7 @@ export function neighborhoods(w: Workshop, chapter: Chapter) {
         if (powered) {
           w.star(up(0.52 + antenna), 0.045, 0.09, F.flame)
           for (let j = 0; j < 12; j++) {
-            if (!(dice.value() > 0.36)) continue
+            if (dice.value() <= 0.36) continue
             const x = (j % 2) * 0.42 - 0.21
             const y = -0.14 - Math.floor(j / 2) * 0.34
             const wd = width * dice.value(0.075, 0.29)
@@ -1017,15 +1017,15 @@ export function relics(w: Workshop, from: Chapter) {
       }
       const material = i % 5 === 0 ? F.oxidized : F.paper
       // A folded sheet, with writing on one side.
-      const a: V = [-0.042, -0.056, 0.008]
-      const b: V = [0, -0.056, -0.008]
-      const c: V = [0.042, -0.056, 0.003]
+      const left: V = [-0.042, -0.056, 0.008]
+      const fold: V = [0, -0.056, -0.008]
+      const right: V = [0.042, -0.056, 0.003]
       const h = up(0.112)
-      w.face(a, b, add(b, h), add(a, h), material)
-      w.face(b, c, add(c, h), add(b, h), material)
+      w.face(left, fold, add(fold, h), add(left, h), material)
+      w.face(fold, right, add(right, h), add(fold, h), material)
       for (let j = 0; j < 4; j++) {
-        const start = add(a, up(0.098 - j * 0.012))
-        const end = add(start, mul(sub(b, a), 0.85))
+        const start = add(left, up(0.098 - j * 0.012))
+        const end = add(start, mul(sub(fold, left), 0.85))
         const ink = front(0.0007)
         w.face(add(start, ink), add(end, ink), add(add(end, up(0.003)), ink), add(add(start, up(0.003)), ink), F.bronze)
       }

@@ -81,11 +81,11 @@ export class Stage {
   private stationary = false
   private requested: Chapter | null = null
   private token = 0
-  private worker: Worker | null = null
-  private jobs = new Map<number, (room: BuiltRoom | null) => void>()
+  private readonly worker: Worker | null = null
+  private readonly jobs = new Map<number, (room: BuiltRoom | null) => void>()
   private nextJob = 1
-  private panels: { console: Panel; folio: Panel; status: Panel; sites: Record<Site, Panel> }
-  private pointers = new Map<string, Pointer>()
+  private readonly panels: { console: Panel; folio: Panel; status: Panel; sites: Record<Site, Panel> }
+  private readonly pointers = new Map<string, Pointer>()
   private drag: Drag | null = null
   private magnify: { pointer: Pointer; distance: number; start: number | null } | null = null
   private mode: 'xr' | 'flat' | null = null
@@ -93,9 +93,9 @@ export class Stage {
   private alignPending = true
   private recenter = 0
   private lastTime: number | null = null
-  private head = new THREE.Vector3()
+  private readonly head = new THREE.Vector3()
   private fingertips: { left: V | null; right: V | null } = { left: null, right: null }
-  private look = { yaw: 0, pitch: 0, dragging: false, moved: 0, x: 0, y: 0 }
+  private readonly look = { yaw: 0, pitch: 0, dragging: false, moved: 0, x: 0, y: 0 }
   private syncedVersion = -1
   private syncedRoom: Gallery | null = null
   private elapsed = 0
@@ -215,7 +215,7 @@ export class Stage {
       this.xrSession = null
       void s.end().catch(() => undefined)
     }
-    for (const key of [...this.pointers.keys()]) this.removePointer(key)
+    for (const key of Array.from(this.pointers.keys())) this.removePointer(key)
     this.renderer.domElement.style.display = 'none'
     // A fresh room is built on the next entry, as when visionOS reopens the space.
     this.token += 1
@@ -227,7 +227,7 @@ export class Stage {
       this.current.dispose()
       this.current = null
     }
-    for (const child of [...this.anchor.children]) {
+    for (const child of this.anchor.children.slice()) {
       if (child.userData.room) this.anchor.remove(child)
     }
     this.failed = false
@@ -340,7 +340,7 @@ export class Stage {
     return this.camera
   }
 
-  private headMatrix = new THREE.Matrix4()
+  private readonly headMatrix = new THREE.Matrix4()
 
   private readXR(frame: XRFrame) {
     const space = this.renderer.xr.getReferenceSpace()
@@ -386,7 +386,7 @@ export class Stage {
       if (source.hand && pointer.hand) this.readHand(frame, source, space, pointer)
       this.readStick(source, pointer)
     }
-    for (const key of [...this.pointers.keys()]) if (!seen.has(key) && key !== 'mouse') this.removePointer(key)
+    for (const key of Array.from(this.pointers.keys())) if (!seen.has(key) && key !== 'mouse') this.removePointer(key)
   }
 
   private readHand(frame: XRFrame, source: XRInputSource, space: XRReferenceSpace, pointer: Pointer) {
@@ -458,7 +458,7 @@ export class Stage {
     if (!room) return
     if (!this.stationary) room.animate(dt)
     const tide = room.tide
-    if (!tide || !tide.active) return
+    if (!tide?.active) return
     tide.tick(
       Math.min(dt, 0.05),
       room.game,
@@ -554,7 +554,7 @@ export class Stage {
       )
       hand.frustumCulled = false
       this.scene.add(hand)
-    } else if (source && source.targetRayMode === 'tracked-pointer') {
+    } else if (source?.targetRayMode === 'tracked-pointer') {
       body = this.controllerModel()
       this.scene.add(body)
     }
@@ -610,7 +610,7 @@ export class Stage {
     for (const panel of this.allPanels()) {
       if (!isShown(panel.mesh)) continue
       const hit = raycaster.intersectObject(panel.mesh, false)[0]
-      if (!hit || !hit.uv) continue
+      if (!hit?.uv) continue
       if (!best || hit.distance < best.distance) {
         best = { kind: 'panel', panel, button: panel.buttonAt(hit.uv), distance: hit.distance, point: hit.point }
       }
@@ -652,7 +652,11 @@ export class Stage {
       const mouse = this.pointers.get('mouse')
       const h = mouse?.hover
       const clickable = (h?.kind === 'panel' && h.button?.enabled) || (h?.kind === 'part' && this.tappable(h.part))
-      this.renderer.domElement.style.cursor = this.drag ? 'grabbing' : clickable ? 'pointer' : this.look.dragging ? 'grabbing' : 'grab'
+      let cursor = 'grab'
+      if (this.drag) cursor = 'grabbing'
+      else if (clickable) cursor = 'pointer'
+      else if (this.look.dragging) cursor = 'grabbing'
+      this.renderer.domElement.style.cursor = cursor
     }
   }
 

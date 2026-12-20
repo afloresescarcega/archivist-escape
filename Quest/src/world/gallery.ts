@@ -42,7 +42,7 @@ export class Gallery {
   private millAngle = 0
   private transferTime: number | null = null
   private tween: Tween | null = null
-  private materials = new Map<string, THREE.Material>()
+  private readonly materials = new Map<string, THREE.Material>()
 
   constructor(initial: Archive, built: BuiltRoom, palette: Palette, lightmap: THREE.Texture | null) {
     this.game = initial.clone()

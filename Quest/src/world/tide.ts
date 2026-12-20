@@ -21,12 +21,12 @@ function dynamicGeometry(vertices: number, indices: number[]) {
 
 // Keep the topology fixed. Sample densely within arm's reach and more coarsely at the walls.
 class WaveSheet {
-  private points: UV[] = []
-  private desks: number[] = []
-  private phases: V[] = []
+  private readonly points: UV[] = []
+  private readonly desks: number[] = []
+  private readonly phases: V[] = []
   readonly geometry: THREE.BufferGeometry
-  private position: THREE.BufferAttribute
-  private uv: THREE.BufferAttribute
+  private readonly position: THREE.BufferAttribute
+  private readonly uv: THREE.BufferAttribute
   readonly triangles: number
 
   constructor() {
@@ -87,9 +87,9 @@ class WaveSheet {
 class Whitecaps {
   private readonly capacity = 820
   readonly geometry: THREE.BufferGeometry
-  private position: THREE.BufferAttribute
-  private uv: THREE.BufferAttribute
-  private currents: { p: UV; rate: number; heading: number; width: number }[] = []
+  private readonly position: THREE.BufferAttribute
+  private readonly uv: THREE.BufferAttribute
+  private readonly currents: { p: UV; rate: number; heading: number; width: number }[] = []
 
   constructor() {
     const indices: number[] = []
@@ -193,8 +193,8 @@ class Whitecaps {
 
 export class Tide {
   readonly root = new THREE.Group()
-  private sheet = new WaveSheet()
-  private caps = new Whitecaps()
+  private readonly sheet = new WaveSheet()
+  private readonly caps = new Whitecaps()
   private waves: Wave[] = []
   private contacts = [0, 1, 2, 3].map(() => new WetContact())
   private level = -1.58
@@ -279,7 +279,10 @@ export class Tide {
   tick(dt: number, game: Archive, head: V, left: V | null, right: V | null, object: V | null) {
     if (!this.active) return
     this.time += dt
-    const travel = dt * (game.inverted ? 3.8 : game.flooded ? 0.54 : 0.83)
+    let rate = 0.83
+    if (game.inverted) rate = 3.8
+    else if (game.flooded) rate = 0.54
+    const travel = dt * rate
     this.level += Math.min(travel, Math.max(-travel, this.target - this.level))
     this.root.position.y = this.level
     if (!game.flooded && Math.abs(this.target - this.level) < 0.001) {

@@ -18,28 +18,45 @@ let xrSupported = false
 
 document.querySelector<HTMLElement>('.cover-art')!.style.backgroundImage = `url("${cover}")`
 
+const SPEAKER_BODY = 'M3 9h4l5-5v16l-5-5H3Z'
 const icons = {
-  speaker:
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M3 9h4l5-5v16l-5-5H3Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
-  mute: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M3 9h4l5-5v16l-5-5H3Z"/><path d="m16 9 6 6m0-6-6 6"/></svg>',
+  speaker: ['M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13'],
+  mute: ['m16 9 6 6m0-6-6 6'],
+}
+
+function icon(strokes: string[]) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  const body = document.createElementNS(ns, 'path')
+  body.setAttribute('class', 'fill')
+  body.setAttribute('d', SPEAKER_BODY)
+  svg.append(body)
+  for (const d of strokes) {
+    const path = document.createElementNS(ns, 'path')
+    path.setAttribute('d', d)
+    svg.append(path)
+  }
+  return svg
+}
+
+function beginLabel() {
+  if (entering) return 'Opening…'
+  if (resume()) return 'Continue'
+  return session.started ? 'Begin again' : 'Begin passage'
 }
 
 const resume = () => session.started && session.game.chapter !== Chapter.escaped
 
 function render() {
   const sound = $('sound')
-  sound.innerHTML = session.sound ? icons.speaker : icons.mute
+  sound.replaceChildren(icon(session.sound ? icons.speaker : icons.mute))
   sound.setAttribute('aria-label', session.sound ? 'Mute sound' : 'Enable sound')
   $('summary').textContent = resume()
     ? `${session.game.completed} of 4 archives secured.\n${chapterInfo.title(session.game.chapter)} awaits.`
     : 'You are Archivist 07, the last machine on the life-support grid. Save the city’s memory before the void takes it.'
-  $('begin-label').textContent = entering
-    ? 'Opening…'
-    : resume()
-      ? 'Continue'
-      : session.started
-        ? 'Begin again'
-        : 'Begin passage'
+  $('begin-label').textContent = beginLabel()
   for (const id of ['begin', 'guide-open', 'flat']) ($(id) as HTMLButtonElement).disabled = entering
   $('restart').hidden = !resume()
   const status = $('status')
@@ -133,10 +150,9 @@ if (import.meta.env.DEV && params.has('emulate')) {
 }
 
 render()
-navigator.xr
-  ?.isSessionSupported('immersive-vr')
-  .then((supported) => {
-    xrSupported = supported
-    render()
-  })
-  .catch(() => undefined)
+try {
+  xrSupported = (await navigator.xr?.isSessionSupported('immersive-vr')) ?? false
+  render()
+} catch {
+  // Without WebXR the cover keeps offering the flat view.
+}

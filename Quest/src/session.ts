@@ -36,7 +36,7 @@ export class Session {
   readonly soundscape = new Soundscape()
   private noticeTimer?: ReturnType<typeof setTimeout>
   private transferTimer?: ReturnType<typeof setTimeout>
-  private listeners = new Set<() => void>()
+  private readonly listeners = new Set<() => void>()
   onLeave?: () => void
 
   constructor() {
