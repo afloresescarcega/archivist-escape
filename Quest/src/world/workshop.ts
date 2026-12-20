@@ -148,7 +148,7 @@ export class Workshop {
   rod(from: V, to: V, width: number, finish: Finish) {
     const delta = sub(to, from)
     const len = length(delta)
-    if (!(len > 0.00001)) return
+    if (len <= 0.00001) return
     this.box(mul(add(from, to), 0.5), [width, len, width], finish, Q.fromTo(UP, mul(delta, 1 / len)))
   }
 

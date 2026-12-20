@@ -91,6 +91,36 @@ export function drawConsole(p: Painter, session: Session): number {
   return H
 }
 
+// The shrink and enlarge controls with the current measure between them.
+function scaleControls(p: Painter, session: Session, y: number): Item[] {
+  const game = session.game
+  const busy = session.busy
+  const table = game.chapter === Chapter.table
+  const label = table ? game.bodyLabel : measureLabel(game.measure)
+  return [
+    {
+      width: 50,
+      draw: (x) =>
+        p.round('Shrink', 'minus', x, y, {
+          enabled: !busy && (table ? game.bodyStep < 2 : game.measure !== Measure.small),
+          action: () => session.scale(-1),
+        }),
+    },
+    {
+      width: 53,
+      draw: (x) => p.text(label, x + 26.5, y + 26, { size: 23, weight: 600, color: COLORS.gold, align: 'center' }),
+    },
+    {
+      width: 50,
+      draw: (x) =>
+        p.round('Enlarge', 'plus', x, y, {
+          enabled: !busy && (table ? game.bodyStep > 0 : game.measure !== Measure.large),
+          action: () => session.scale(1),
+        }),
+    },
+  ]
+}
+
 function controls(p: Painter, session: Session, y: number): Item[] {
   const game = session.game
   const busy = session.busy
@@ -98,32 +128,7 @@ function controls(p: Painter, session: Session, y: number): Item[] {
     width: p.commandWidth(title),
     draw: (x) => p.command(title, icon, x, y + 2, { primary, enabled: !busy, action }),
   })
-  const scale = (): Item[] => {
-    const table = game.chapter === Chapter.table
-    const label = table ? game.bodyLabel : measureLabel(game.measure)
-    return [
-      {
-        width: 50,
-        draw: (x) =>
-          p.round('Shrink', 'minus', x, y, {
-            enabled: !busy && (table ? game.bodyStep < 2 : game.measure !== Measure.small),
-            action: () => session.scale(-1),
-          }),
-      },
-      {
-        width: 53,
-        draw: (x) => p.text(label, x + 26.5, y + 26, { size: 23, weight: 600, color: COLORS.gold, align: 'center' }),
-      },
-      {
-        width: 50,
-        draw: (x) =>
-          p.round('Enlarge', 'plus', x, y, {
-            enabled: !busy && (table ? game.bodyStep > 0 : game.measure !== Measure.large),
-            action: () => session.scale(1),
-          }),
-      },
-    ]
-  }
+  const scale = () => scaleControls(p, session, y)
   if (session.transferring) {
     const text = `Serializing  /  ${chapterInfo.archive(game.chapter)}`
     return [{ width: p.inscriptionWidth(text), draw: (x) => p.inscription(text, x, y + 25) }]

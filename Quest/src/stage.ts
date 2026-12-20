@@ -254,43 +254,17 @@ export class Stage {
 
   private async prepare(game: Archive) {
     const token = ++this.token
-    const reduced = this.reduced
     try {
       this.palette ??= await Palette.load(this.renderer)
       const palette = this.palette
       if (token !== this.token) return
-      if (this.session.crossing && this.current) {
-        if (!reduced && !this.corridor) {
-          this.corridor = new PassageScene(palette)
-          this.anchor.add(this.corridor.root)
-        }
-        this.crossing = new Crossing(this.current, game.chapter, reduced ? null : this.corridor)
-      }
-      const [built, texture] = await Promise.all([
-        this.build(game),
-        game.chapter === Chapter.escaped
-          ? Promise.resolve(null)
-          : loadTexture(`${Illumination.file(game.chapter)}.png`, { mipmaps: false, renderer: this.renderer }).catch(() => null),
-      ])
+      this.beginCrossing(palette, game.chapter)
+      const [built, texture] = await Promise.all([this.build(game), this.loadIllumination(game.chapter)])
       if (token !== this.token) {
         texture?.dispose()
         return
       }
-      const room = new Gallery(game, built, palette, texture)
-      room.root.userData.room = true
-      room.tide && (room.tide.onImpact = (event) => this.session.splash(event))
-      if (this.crossing) {
-        this.crossing.prepare(room)
-        this.anchor.add(room.root)
-      } else {
-        if (this.current) {
-          this.current.root.removeFromParent()
-          this.current.dispose()
-        }
-        this.anchor.add(room.root)
-        this.current = room
-        if (this.session.crossing) this.session.arrive()
-      }
+      this.install(new Gallery(game, built, palette, texture))
     } catch (error) {
       if (token !== this.token) return
       this.crossing = null
@@ -299,6 +273,37 @@ export class Stage {
       this.failed = true
       console.error('Unable to assemble chamber', error)
     }
+  }
+
+  private beginCrossing(palette: Palette, chapter: Chapter) {
+    if (!this.session.crossing || !this.current) return
+    const reduced = this.reduced
+    if (!reduced && !this.corridor) {
+      this.corridor = new PassageScene(palette)
+      this.anchor.add(this.corridor.root)
+    }
+    this.crossing = new Crossing(this.current, chapter, reduced ? null : this.corridor)
+  }
+
+  private loadIllumination(chapter: Chapter) {
+    if (chapter === Chapter.escaped) return Promise.resolve(null)
+    return loadTexture(`${Illumination.file(chapter)}.png`, { mipmaps: false, renderer: this.renderer }).catch(() => null)
+  }
+
+  private install(room: Gallery) {
+    room.root.userData.room = true
+    if (room.tide) room.tide.onImpact = (event) => this.session.splash(event)
+    this.anchor.add(room.root)
+    if (this.crossing) {
+      this.crossing.prepare(room)
+      return
+    }
+    if (this.current) {
+      this.current.root.removeFromParent()
+      this.current.dispose()
+    }
+    this.current = room
+    if (this.session.crossing) this.session.arrive()
   }
 
   private get reduced() {
@@ -346,47 +351,53 @@ export class Stage {
     const space = this.renderer.xr.getReferenceSpace()
     if (!space) return
     const viewer = frame.getViewerPose(space)
-    if (viewer) {
-      this.headMatrix.fromArray(viewer.transform.matrix)
-      const world = new THREE.Vector3().setFromMatrixPosition(this.headMatrix)
-      if (this.alignPending && world.y > 0.25) {
-        // Sample only at entry and on explicit recenter. Do not tilt the floor with the viewer.
-        const m = this.headMatrix.elements
-        this.anchor.position.copy(world)
-        this.anchor.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(m[8], m[10]))
-        this.anchor.updateMatrixWorld(true)
-        this.alignPending = false
-      }
-      this.head.copy(this.anchor.worldToLocal(world.clone()))
-    }
+    if (viewer) this.readHead(viewer)
     this.fingertips = { left: null, right: null }
     const seen = new Set<string>()
     for (const source of frame.session.inputSources) {
       const pointer = this.pointerFor(source)
       seen.add(pointer.id)
-      const pose = frame.getPose(source.targetRaySpace, space)
-      pointer.tracked = !!pose
-      if (pose) {
-        const m = new THREE.Matrix4().fromArray(pose.transform.matrix)
-        pointer.ray.origin.setFromMatrixPosition(m)
-        pointer.ray.direction.set(0, 0, -1).transformDirection(m)
-      }
-      pointer.grip = null
-      if (source.gripSpace) {
-        const g = frame.getPose(source.gripSpace, space)
-        if (g) {
-          pointer.grip = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(g.transform.matrix))
-          if (pointer.body) {
-            pointer.body.visible = true
-            pointer.body.matrix.fromArray(g.transform.matrix)
-            pointer.body.matrixWorldNeedsUpdate = true
-          }
-        } else if (pointer.body) pointer.body.visible = false
-      }
+      this.readRay(frame, source, space, pointer)
+      this.readGrip(frame, source, space, pointer)
       if (source.hand && pointer.hand) this.readHand(frame, source, space, pointer)
       this.readStick(source, pointer)
     }
     for (const key of Array.from(this.pointers.keys())) if (!seen.has(key) && key !== 'mouse') this.removePointer(key)
+  }
+
+  private readHead(viewer: XRViewerPose) {
+    this.headMatrix.fromArray(viewer.transform.matrix)
+    const world = new THREE.Vector3().setFromMatrixPosition(this.headMatrix)
+    if (this.alignPending && world.y > 0.25) {
+      // Sample only at entry and on explicit recenter. Do not tilt the floor with the viewer.
+      const m = this.headMatrix.elements
+      this.anchor.position.copy(world)
+      this.anchor.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(m[8], m[10]))
+      this.anchor.updateMatrixWorld(true)
+      this.alignPending = false
+    }
+    this.head.copy(this.anchor.worldToLocal(world.clone()))
+  }
+
+  private readRay(frame: XRFrame, source: XRInputSource, space: XRReferenceSpace, pointer: Pointer) {
+    const pose = frame.getPose(source.targetRaySpace, space)
+    pointer.tracked = !!pose
+    if (!pose) return
+    const m = new THREE.Matrix4().fromArray(pose.transform.matrix)
+    pointer.ray.origin.setFromMatrixPosition(m)
+    pointer.ray.direction.set(0, 0, -1).transformDirection(m)
+  }
+
+  private readGrip(frame: XRFrame, source: XRInputSource, space: XRReferenceSpace, pointer: Pointer) {
+    pointer.grip = null
+    if (!source.gripSpace) return
+    const g = frame.getPose(source.gripSpace, space)
+    if (g) pointer.grip = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(g.transform.matrix))
+    if (!pointer.body) return
+    pointer.body.visible = !!g
+    if (!g) return
+    pointer.body.matrix.fromArray(g.transform.matrix)
+    pointer.body.matrixWorldNeedsUpdate = true
   }
 
   private readHand(frame: XRFrame, source: XRInputSource, space: XRReferenceSpace, pointer: Pointer) {
@@ -630,34 +641,41 @@ export class Stage {
         pointer.line.visible = pointer.dot.visible = false
         continue
       }
-      const holding = this.drag?.pointer === pointer
-      pointer.hover = holding ? null : this.pick(pointer.ray)
+      this.aim(pointer)
       const hover = pointer.hover
       if (hover?.kind === 'panel' && hover.button?.enabled) hovered.set(hover.panel, hover.button.id)
       if (pointer.press?.kind === 'panel' && pointer.press.button) pressed.set(pointer.press.panel, pointer.press.button.id)
-      const length = hover ? hover.distance : holding ? this.drag!.distance : 1.6
-      pointer.line.visible = pointer.id !== 'mouse'
-      pointer.line.position.copy(pointer.ray.origin)
-      pointer.line.lookAt(pointer.ray.origin.clone().sub(pointer.ray.direction))
-      pointer.line.scale.set(1, 1, length)
-      ;(pointer.line.material as THREE.LineBasicMaterial).opacity = hover || holding ? 0.85 : 0.35
-      pointer.dot.visible = !!hover && pointer.id !== 'mouse'
-      if (hover) pointer.dot.position.copy(hover.point)
     }
     for (const panel of this.allPanels()) {
       panel.painter.hover = hovered.get(panel) ?? null
       panel.painter.pressed = pressed.get(panel) ?? null
     }
-    if (this.mode === 'flat') {
-      const mouse = this.pointers.get('mouse')
-      const h = mouse?.hover
-      const clickable = (h?.kind === 'panel' && h.button?.enabled) || (h?.kind === 'part' && this.tappable(h.part))
-      let cursor = 'grab'
-      if (this.drag) cursor = 'grabbing'
-      else if (clickable) cursor = 'pointer'
-      else if (this.look.dragging) cursor = 'grabbing'
-      this.renderer.domElement.style.cursor = cursor
-    }
+    if (this.mode === 'flat') this.renderer.domElement.style.cursor = this.cursor()
+  }
+
+  // Picks what the pointer rests on and draws its ray and dot to match.
+  private aim(pointer: Pointer) {
+    const holding = this.drag?.pointer === pointer
+    pointer.hover = holding ? null : this.pick(pointer.ray)
+    const hover = pointer.hover
+    let length = 1.6
+    if (hover) length = hover.distance
+    else if (holding) length = this.drag!.distance
+    pointer.line.visible = pointer.id !== 'mouse'
+    pointer.line.position.copy(pointer.ray.origin)
+    pointer.line.lookAt(pointer.ray.origin.clone().sub(pointer.ray.direction))
+    pointer.line.scale.set(1, 1, length)
+    ;(pointer.line.material as THREE.LineBasicMaterial).opacity = hover || holding ? 0.85 : 0.35
+    pointer.dot.visible = !!hover && pointer.id !== 'mouse'
+    if (hover) pointer.dot.position.copy(hover.point)
+  }
+
+  private cursor() {
+    if (this.drag) return 'grabbing'
+    const h = this.pointers.get('mouse')?.hover
+    const clickable = (h?.kind === 'panel' && h.button?.enabled) || (h?.kind === 'part' && this.tappable(h.part))
+    if (clickable) return 'pointer'
+    return this.look.dragging ? 'grabbing' : 'grab'
   }
 
   private tappable(part: Part) {
@@ -797,67 +815,67 @@ export class Stage {
   private bindMouse() {
     const el = this.renderer.domElement
     const mouse = this.makePointer('mouse', null)
-    const aim = (event: PointerEvent | WheelEvent) => {
-      const rect = el.getBoundingClientRect()
-      const ndc = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
-      const raycaster = new THREE.Raycaster()
-      raycaster.setFromCamera(ndc, this.camera)
-      mouse.ray.copy(raycaster.ray)
-      mouse.tracked = true
-      if (!this.pointers.has('mouse')) this.pointers.set('mouse', mouse)
-    }
     el.addEventListener('pointerdown', (event) => {
       if (this.mode !== 'flat' || event.button !== 0) return
       el.setPointerCapture(event.pointerId)
-      aim(event)
+      this.aimMouse(mouse, event)
       this.selectStart(mouse)
-      if (!this.drag && !mouse.press) {
-        this.look.dragging = true
-      }
+      if (!this.drag && !mouse.press) this.look.dragging = true
       this.look.moved = 0
       this.look.x = event.clientX
       this.look.y = event.clientY
     })
     el.addEventListener('pointermove', (event) => {
       if (this.mode !== 'flat') return
-      aim(event)
-      if (this.look.dragging || (mouse.press && !this.drag)) {
-        const dx = event.clientX - this.look.x
-        const dy = event.clientY - this.look.y
-        this.look.moved += Math.abs(dx) + Math.abs(dy)
-        if (this.look.moved > 6) {
-          this.look.dragging = true
-          if (mouse.press?.kind === 'part') mouse.press = null
-          this.look.yaw += dx * 0.004
-          this.look.pitch = Math.max(-1.3, Math.min(1.3, this.look.pitch + dy * 0.004))
-        }
-        this.look.x = event.clientX
-        this.look.y = event.clientY
-      }
+      this.aimMouse(mouse, event)
+      if (this.look.dragging || (mouse.press && !this.drag)) this.lookAround(mouse, event)
     })
     el.addEventListener('pointerup', (event) => {
       if (this.mode !== 'flat' || event.button !== 0) return
-      aim(event)
+      this.aimMouse(mouse, event)
       this.selectEnd(mouse)
       this.look.dragging = false
     })
-    el.addEventListener(
-      'wheel',
-      (event) => {
-        if (this.mode !== 'flat') return
-        event.preventDefault()
-        const now = performance.now()
-        if (now - this.wheelTime < 220 || Math.abs(event.deltaY) < 4) return
-        this.wheelTime = now
-        const game = this.session.game
-        if (this.session.sheet || this.session.busy) return
-        if (game.chapter === Chapter.table || game.site === 'hand' || this.drag) this.session.scale(event.deltaY < 0 ? 1 : -1)
-      },
-      { passive: false },
-    )
+    el.addEventListener('wheel', (event) => this.wheel(event), { passive: false })
     window.addEventListener('keydown', (event) => {
       if (this.mode !== 'flat') return
       if (event.key === 'Escape') this.session.sheet = this.session.sheet ? null : { kind: 'settings' }
     })
+  }
+
+  private aimMouse(mouse: Pointer, event: PointerEvent) {
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    const ndc = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
+    const raycaster = new THREE.Raycaster()
+    raycaster.setFromCamera(ndc, this.camera)
+    mouse.ray.copy(raycaster.ray)
+    mouse.tracked = true
+    if (!this.pointers.has('mouse')) this.pointers.set('mouse', mouse)
+  }
+
+  // Dragging empty space, or a part before it lifts, turns the view.
+  private lookAround(mouse: Pointer, event: PointerEvent) {
+    const dx = event.clientX - this.look.x
+    const dy = event.clientY - this.look.y
+    this.look.moved += Math.abs(dx) + Math.abs(dy)
+    if (this.look.moved > 6) {
+      this.look.dragging = true
+      if (mouse.press?.kind === 'part') mouse.press = null
+      this.look.yaw += dx * 0.004
+      this.look.pitch = Math.max(-1.3, Math.min(1.3, this.look.pitch + dy * 0.004))
+    }
+    this.look.x = event.clientX
+    this.look.y = event.clientY
+  }
+
+  private wheel(event: WheelEvent) {
+    if (this.mode !== 'flat') return
+    event.preventDefault()
+    const now = performance.now()
+    if (now - this.wheelTime < 220 || Math.abs(event.deltaY) < 4) return
+    this.wheelTime = now
+    const game = this.session.game
+    if (this.session.sheet || this.session.busy) return
+    if (game.chapter === Chapter.table || game.site === 'hand' || this.drag) this.session.scale(event.deltaY < 0 ? 1 : -1)
   }
 }

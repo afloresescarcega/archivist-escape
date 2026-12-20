@@ -43,7 +43,7 @@ export class PassageScene {
   private departure = new THREE.Quaternion()
   private arrival = new THREE.Quaternion()
 
-  constructor(private palette: Palette) {
+  constructor(private readonly palette: Palette) {
     // Each batch fades on its own, so none of them share a material.
     const bronze = () => {
       const m = palette.material('outer', Chapter.scriptorium)

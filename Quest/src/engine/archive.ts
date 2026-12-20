@@ -421,6 +421,10 @@ export const operatorNote = (c: Chapter) =>
 function objective(a: Archive): string {
   if (a.sealed) return 'Stored in the carry crystal. The passage is open.'
   if (a.solved) return `Life support online. Serialize the surviving ${chapterInfo.archive(a.chapter).toLowerCase()}.`
+  return roomObjective(a)
+}
+
+function roomObjective(a: Archive): string {
   switch (a.chapter) {
     case Chapter.scriptorium:
       return a.site === 'hand'

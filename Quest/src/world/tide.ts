@@ -120,13 +120,10 @@ class Whitecaps {
 
   update(t: number, waves: Wave[], inverted: boolean) {
     const dir = inverted ? -1 : 1
-    const frost: UV = [0.8125, 0.09375]
-    const gold: UV = [0.8125, 0.15625]
-    const pearl: UV = [0.8125, 0.34375]
     const pos = this.position.array as Float32Array
     const uvs = this.uv.array as Float32Array
     let offset = 0
-    const streak = (center: V, across: V, width: V, uv: UV) => {
+    const streak: Streak = (center, across, width, uv) => {
       if (offset + 4 > this.capacity * 4) return
       const corners: [number, number][] = [
         [-1, -1],
@@ -153,41 +150,49 @@ class Whitecaps {
       const lift = inverted ? 0 : Waterline.desk(p)
       const y = lift + dir * (0.024 + 0.018 * Math.sin(phase * 2))
       const l = current.width * length
-      streak([p[0], y, p[1]], [u[0] * l, 0, u[1] * l], [-u[1] * 0.003, 0, u[0] * 0.003], i % 7 === 0 ? gold : pearl)
+      streak([p[0], y, p[1]], [u[0] * l, 0, u[1] * l], [-u[1] * 0.003, 0, u[0] * 0.003], i % 7 === 0 ? GOLD : PEARL)
     })
-    for (const wave of waves) {
-      const base = inverted ? 0 : Waterline.desk(wave.center)
-      const center: V = [wave.center[0], base, wave.center[1]]
-      const scale = wave.decay * wave.strength
-      for (let i = 0; i < 44; i++) {
-        const angle = (i * TAU) / 44
-        const r = radial(angle)
-        const edge: V = [r[2], 0, -r[0]]
-        const radius = wave.radius + 0.012 * Math.sin(angle * 5 + t * 4)
-        const lift = dir * (0.02 + 0.028 * scale)
-        const width = (i % 4 === 0 ? 0.003 : 0.009) * scale
-        const l = 0.068 * wave.radius
-        streak(
-          [center[0] + r[0] * radius, center[1] + lift, center[2] + r[2] * radius],
-          [edge[0] * l, 0, edge[2] * l],
-          [r[0] * width, 0, r[2] * width],
-          frost,
-        )
-        if (i % 2 === 0 && wave.age < 0.45) {
-          const speed = (1.2 + 1.21 * Math.abs(Math.sin(29 * angle))) * wave.strength
-          const h = wave.age * (speed - 5.1 * wave.age)
-          if (h > 0) {
-            const reach = wave.age * (0.28 + 0.44 * speed)
-            const drop: V = [center[0] + r[0] * reach, center[1] + dir * h, center[2] + r[2] * reach]
-            streak(drop, [RIGHT[0] * 0.006 * scale, 0, 0], [0, UP[1] * 0.016 * scale, 0], i % 3 === 0 ? gold : frost)
-          }
-        }
-      }
-    }
+    for (const wave of waves) waveCaps(wave, t, inverted, streak)
     pos.fill(0, offset * 3)
     uvs.fill(0, offset * 2)
     this.position.needsUpdate = true
     this.uv.needsUpdate = true
+  }
+}
+
+type Streak = (center: V, across: V, width: V, uv: UV) => void
+
+const FROST: UV = [0.8125, 0.09375]
+const GOLD: UV = [0.8125, 0.15625]
+const PEARL: UV = [0.8125, 0.34375]
+
+// A ring of foam around a splash, with droplets thrown out while it is young.
+function waveCaps(wave: Wave, t: number, inverted: boolean, streak: Streak) {
+  const dir = inverted ? -1 : 1
+  const base = inverted ? 0 : Waterline.desk(wave.center)
+  const center: V = [wave.center[0], base, wave.center[1]]
+  const scale = wave.decay * wave.strength
+  for (let i = 0; i < 44; i++) {
+    const angle = (i * TAU) / 44
+    const r = radial(angle)
+    const edge: V = [r[2], 0, -r[0]]
+    const radius = wave.radius + 0.012 * Math.sin(angle * 5 + t * 4)
+    const lift = dir * (0.02 + 0.028 * scale)
+    const width = (i % 4 === 0 ? 0.003 : 0.009) * scale
+    const l = 0.068 * wave.radius
+    streak(
+      [center[0] + r[0] * radius, center[1] + lift, center[2] + r[2] * radius],
+      [edge[0] * l, 0, edge[2] * l],
+      [r[0] * width, 0, r[2] * width],
+      FROST,
+    )
+    if (i % 2 !== 0 || wave.age >= 0.45) continue
+    const speed = (1.2 + 1.21 * Math.abs(Math.sin(29 * angle))) * wave.strength
+    const h = wave.age * (speed - 5.1 * wave.age)
+    if (h <= 0) continue
+    const reach = wave.age * (0.28 + 0.44 * speed)
+    const drop: V = [center[0] + r[0] * reach, center[1] + dir * h, center[2] + r[2] * reach]
+    streak(drop, [RIGHT[0] * 0.006 * scale, 0, 0], [0, UP[1] * 0.016 * scale, 0], i % 3 === 0 ? GOLD : FROST)
   }
 }
 
@@ -276,6 +281,25 @@ export class Tide {
     this.caps.update(this.time, this.waves, inverted)
   }
 
+  private sample(source: ContactSource, point: V | null, game: Archive, dt: number) {
+    if (!point) {
+      if (source === ContactSource.artifact) this.contacts[source] = new WetContact()
+      else this.contacts[source].loseTracking(this.time)
+      return
+    }
+    const height = this.level + Waterline.desk([point[0], point[2]])
+    const event = this.contacts[source].sample(point, height, source, game, this.time, dt)
+    if (event) this.hit(event)
+  }
+
+  // The sluices on either side take turns pouring into the basin.
+  private jet() {
+    this.port = !this.port
+    const p: V = [this.port ? -2.36 : 2.36, this.level, -1.94]
+    this.hit(impact(p, 'sluice', this.port ? 0.48 : 0.65, this.port ? 0.86 : 1.09))
+    this.nextJet = this.time + (this.port ? 2.17 : 3.38)
+  }
+
   tick(dt: number, game: Archive, head: V, left: V | null, right: V | null, object: V | null) {
     if (!this.active) return
     this.time += dt
@@ -292,28 +316,13 @@ export class Tide {
       return
     }
     if (!game.inverted) {
-      const sample = (source: ContactSource, point: V | null) => {
-        if (!point) {
-          if (source === ContactSource.artifact) this.contacts[source] = new WetContact()
-          else this.contacts[source].loseTracking(this.time)
-          return
-        }
-        const height = this.level + Waterline.desk([point[0], point[2]])
-        const event = this.contacts[source].sample(point, height, source, game, this.time, dt)
-        if (event) this.hit(event)
-      }
-      sample(ContactSource.shell, [head[0], head[1] - 0.56, head[2]])
-      sample(ContactSource.leftHand, left)
-      sample(ContactSource.rightHand, right)
-      sample(ContactSource.artifact, object)
+      this.sample(ContactSource.shell, [head[0], head[1] - 0.56, head[2]], game, dt)
+      this.sample(ContactSource.leftHand, left, game, dt)
+      this.sample(ContactSource.rightHand, right, game, dt)
+      this.sample(ContactSource.artifact, object, game, dt)
     }
     if (this.atRest) return
-    if (game.flooded && this.time >= this.nextJet) {
-      this.port = !this.port
-      const p: V = [this.port ? -2.36 : 2.36, this.level, -1.94]
-      this.hit(impact(p, 'sluice', this.port ? 0.48 : 0.65, this.port ? 0.86 : 1.09))
-      this.nextJet = this.time + (this.port ? 2.17 : 3.38)
-    }
+    if (game.flooded && this.time >= this.nextJet) this.jet()
     for (const wave of this.waves) wave.age += dt
     this.waves = this.waves.filter((w) => w.decay > 0)
     this.sinceUpdate += dt

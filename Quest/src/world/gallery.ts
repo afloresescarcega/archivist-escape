@@ -4,7 +4,7 @@ import { Archive, Chapter, Command, factor, usesWater } from '../engine/archive'
 import { Grip, Layout } from '../engine/handling'
 import { add, FRONT, mul, RIGHT, sub, TAU, turn, UP, V } from '../engine/math'
 import { Part, receivesLightmap, travelsWithPlayer } from './blueprint'
-import { BuiltRoom } from './build'
+import { BuiltLayer, BuiltRoom } from './build'
 import { Palette } from './palette'
 import { Tide } from './tide'
 
@@ -51,41 +51,7 @@ export class Gallery {
     if (lightmap && built.mapped) {
       this.materials.set('hall', new THREE.MeshBasicMaterial({ map: lightmap, toneMapped: false }))
     }
-    for (const layer of built.layers) {
-      let key: Part
-      switch (layer.part) {
-        case 'sky':
-        case 'warm':
-        case 'cool':
-        case 'mist':
-        case 'shafts':
-        case 'beyond':
-          key = layer.part
-          break
-        case 'highMist':
-          key = 'mist'
-          break
-        default:
-          key = receivesLightmap(layer.part) ? 'hall' : 'artifact'
-      }
-      if (!this.materials.has(key)) this.materials.set(key, palette.material(key, initial.chapter))
-      const geometry = new THREE.BufferGeometry()
-      geometry.setAttribute('position', new THREE.BufferAttribute(layer.positions, 3))
-      geometry.setAttribute('uv', new THREE.BufferAttribute(layer.uv, 2))
-      geometry.setIndex(new THREE.BufferAttribute(layer.index, 1))
-      geometry.computeBoundingSphere()
-      const model = new THREE.Mesh(geometry, this.materials.get(key)!)
-      model.position.set(...layer.position)
-      model.name = layer.part
-      if (layer.parent) {
-        this.parts.get(layer.parent)?.add(model)
-      } else {
-        this.parts.set(layer.part, model)
-        ;(travelsWithPlayer(layer.part) ? this.root : this.architecture).add(model)
-      }
-      this.triangles += layer.index.length / 3
-      this.draws += 1
-    }
+    for (const layer of built.layers) this.addLayer(layer, palette, initial.chapter)
     if (usesWater(initial.chapter)) {
       const basin = new Tide(palette)
       this.architecture.add(basin.root)
@@ -96,6 +62,27 @@ export class Gallery {
     this.configureTargets()
     for (const p of ['clasp', 'accept', 'reject'] as Part[]) this.enable(p, false)
     this.sync(initial, false)
+  }
+
+  private addLayer(layer: BuiltLayer, palette: Palette, chapter: Chapter) {
+    const key = materialKey(layer.part)
+    if (!this.materials.has(key)) this.materials.set(key, palette.material(key, chapter))
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(layer.positions, 3))
+    geometry.setAttribute('uv', new THREE.BufferAttribute(layer.uv, 2))
+    geometry.setIndex(new THREE.BufferAttribute(layer.index, 1))
+    geometry.computeBoundingSphere()
+    const model = new THREE.Mesh(geometry, this.materials.get(key)!)
+    model.position.set(...layer.position)
+    model.name = layer.part
+    if (layer.parent) {
+      this.parts.get(layer.parent)?.add(model)
+    } else {
+      this.parts.set(layer.part, model)
+      ;(travelsWithPlayer(layer.part) ? this.root : this.architecture).add(model)
+    }
+    this.triangles += layer.index.length / 3
+    this.draws += 1
   }
 
   dispose() {
@@ -152,14 +139,7 @@ export class Gallery {
     this.game = state.clone()
     if (state.chapter === Chapter.escaped) return
     if (state.chapter === Chapter.table) {
-      this.enable('cargo', true)
-      const scales = [1, 4, 16]
-      const eyes: V[] = [[0, 0, 0], add(Layout.table, [0, 0.328, 0.895]), add(Layout.table, [0, 0.1, 0.503])]
-      const step = state.bodyStep
-      const scale = scales[step]
-      this.architecture.scale.setScalar(scale)
-      this.architecture.position.set(...mul(eyes[step], -scale))
-      this.enable('journal', step === 0)
+      this.syncTable(state.bodyStep)
       return
     }
     if (state.sealed && !old.sealed && animated) this.transferTime = 0
@@ -174,12 +154,30 @@ export class Gallery {
     this.enable('signal', state.chapter === Chapter.meridian ? state.primed : state.flooded)
     this.tide?.sync(state, old, animated)
     this.turnWheels()
-    const travel =
-      animated &&
-      (state.site !== old.site ||
-        state.measure !== old.measure ||
-        state.flooded !== old.flooded ||
-        state.inverted !== old.inverted)
+    this.syncArtifact(state, old, animated)
+    const spin = state.inverted ? qturn(Math.PI, FRONT) : new THREE.Quaternion()
+    this.parts.get('outer')?.quaternion.copy(spin.clone().multiply(qturn(-0.41)))
+    this.parts.get('inner')?.quaternion.copy(spin.clone().multiply(qturn(0.74)).multiply(qturn(0.45, RIGHT)))
+  }
+
+  // At the table the room scales around you as your body steps down.
+  private syncTable(step: number) {
+    this.enable('cargo', true)
+    const scales = [1, 4, 16]
+    const eyes: V[] = [[0, 0, 0], add(Layout.table, [0, 0.328, 0.895]), add(Layout.table, [0, 0.1, 0.503])]
+    const scale = scales[step]
+    this.architecture.scale.setScalar(scale)
+    this.architecture.position.set(...mul(eyes[step], -scale))
+    this.enable('journal', step === 0)
+  }
+
+  private syncArtifact(state: Archive, old: Archive, animated: boolean) {
+    const changed =
+      state.site !== old.site ||
+      state.measure !== old.measure ||
+      state.flooded !== old.flooded ||
+      state.inverted !== old.inverted
+    const travel = animated && changed
     if (state.site !== 'hand') this.suspended = null
     if (this.suspended) this.suspended = Grip.restingPoint(this.suspended, state.measure)
     const model = this.parts.get('artifact')
@@ -189,9 +187,6 @@ export class Gallery {
     } else if (!this.grip && (travel || !animated)) {
       this.place(this.suspended ?? Layout.position(state), factor(state.apparent), travel, 0.35)
     }
-    const spin = state.inverted ? qturn(Math.PI, FRONT) : new THREE.Quaternion()
-    this.parts.get('outer')?.quaternion.copy(spin.clone().multiply(qturn(-0.41)))
-    this.parts.get('inner')?.quaternion.copy(spin.clone().multiply(qturn(0.74)).multiply(qturn(0.45, RIGHT)))
   }
 
   place(position: V, scale: number, animated: boolean, duration: number) {
@@ -382,4 +377,20 @@ export class Gallery {
 export function isShown(object: THREE.Object3D): boolean {
   for (let o: THREE.Object3D | null = object; o; o = o.parent) if (!o.visible) return false
   return true
+}
+
+function materialKey(part: Part): Part {
+  switch (part) {
+    case 'sky':
+    case 'warm':
+    case 'cool':
+    case 'mist':
+    case 'shafts':
+    case 'beyond':
+      return part
+    case 'highMist':
+      return 'mist'
+    default:
+      return receivesLightmap(part) ? 'hall' : 'artifact'
+  }
 }

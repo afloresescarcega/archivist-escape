@@ -332,38 +332,47 @@ export function mount(w: Workshop, site: Site, chapter: Chapter) {
     w.band(up(0.002), 0.083, 0.012, finish)
     w.local(up(0.003), turn(Math.PI / 2, RIGHT), () => w.ticks(0.151, 45, 0.025, 0.004))
     if (site === 'cradle') return
-    if (chapter === Chapter.scriptorium) {
-      w.local([0, 0.156, 0], turn(-0.31), () => {
-        w.ring(ZERO, 0.106, 0.03, 0.057, F.brass)
-        w.ring(front(0.029), 0.094, 0.005, 0.004, F.mint)
-        w.local(front(0.032), () => w.ticks(0.109, 40, 0.009, 0.003))
-        w.star(up(-0.117), 0.044, 0.068, F.brass)
-        for (const dx of [-0.133, 0.133]) w.star(right(dx), 0.018, 0.037, F.mint)
-      })
-    } else if (chapter === Chapter.meridian && site === 'middle') {
-      w.drum(up(0.026), 0.16, 0.045, F.bronze, { sides: 8 })
-      w.band(up(0.054), 0.119, 0.008, F.amber, 8)
-      for (const dx of [-0.052, 0, 0.052]) w.box([dx, 0.052, 0], [0.018, 0.005, 0.106], F.gilt)
-    } else if (site === 'middle') {
-      for (let dx = -2; dx <= 2; dx++) w.box([0.026 * dx, 0.006, 0], [0.01, 0.012, 0.104], F.brass)
-      w.band(up(0.014), 0.081, 0.01, F.bronze)
-    } else {
-      for (const x of [-0.239, 0.239]) {
-        w.box([x, 0.439, -0.071], [0.021, 0.9, 0.028], F.bronze)
-        for (let i = 0; i <= 10; i++) {
-          w.box([x, 0.081 * i, -0.051], [i % 5 === 0 ? 0.041 : 0.023, 0.004, 0.009], F.gilt)
-        }
-        w.star([x, 0.87, -0.071], 0.033, 0.078, F.brass)
-      }
-      w.band(up(0.87), 0.229, 0.023, F.brass)
-      w.band(up(0.848), 0.204, 0.008, F.mint)
-      if (chapter === Chapter.meridian) {
-        w.drum(up(0.932), 0.126, 0.14, F.gilt, { top: 0.06 })
-        w.star(up(0.859), 0.039, 0.08, F.bronze)
-      }
-    }
+    mountFixture(w, site, chapter)
     w.light(up(0.084), 0.44, false)
   })
+}
+
+// What stands on a mount besides its plinth: the needle eye, a plate or the cage.
+function mountFixture(w: Workshop, site: Site, chapter: Chapter) {
+  if (chapter === Chapter.scriptorium) {
+    w.local([0, 0.156, 0], turn(-0.31), () => {
+      w.ring(ZERO, 0.106, 0.03, 0.057, F.brass)
+      w.ring(front(0.029), 0.094, 0.005, 0.004, F.mint)
+      w.local(front(0.032), () => w.ticks(0.109, 40, 0.009, 0.003))
+      w.star(up(-0.117), 0.044, 0.068, F.brass)
+      for (const dx of [-0.133, 0.133]) w.star(right(dx), 0.018, 0.037, F.mint)
+    })
+  } else if (chapter === Chapter.meridian && site === 'middle') {
+    w.drum(up(0.026), 0.16, 0.045, F.bronze, { sides: 8 })
+    w.band(up(0.054), 0.119, 0.008, F.amber, 8)
+    for (const dx of [-0.052, 0, 0.052]) w.box([dx, 0.052, 0], [0.018, 0.005, 0.106], F.gilt)
+  } else if (site === 'middle') {
+    for (let dx = -2; dx <= 2; dx++) w.box([0.026 * dx, 0.006, 0], [0.01, 0.012, 0.104], F.brass)
+    w.band(up(0.014), 0.081, 0.01, F.bronze)
+  } else {
+    cage(w, chapter)
+  }
+}
+
+function cage(w: Workshop, chapter: Chapter) {
+  for (const x of [-0.239, 0.239]) {
+    w.box([x, 0.439, -0.071], [0.021, 0.9, 0.028], F.bronze)
+    for (let i = 0; i <= 10; i++) {
+      w.box([x, 0.081 * i, -0.051], [i % 5 === 0 ? 0.041 : 0.023, 0.004, 0.009], F.gilt)
+    }
+    w.star([x, 0.87, -0.071], 0.033, 0.078, F.brass)
+  }
+  w.band(up(0.87), 0.229, 0.023, F.brass)
+  w.band(up(0.848), 0.204, 0.008, F.mint)
+  if (chapter === Chapter.meridian) {
+    w.drum(up(0.932), 0.126, 0.14, F.gilt, { top: 0.06 })
+    w.star(up(0.859), 0.039, 0.08, F.bronze)
+  }
 }
 
 export function artifact(w: Workshop, chapter: Chapter) {
@@ -515,22 +524,27 @@ export function miniature(w: Workshop) {
       w.local([x, 0.078, z], turn(i % 2 === 0 ? 0.44 : -0.44), 0.044, () => pavilion(w, i))
       for (const offset of [-0.035, 0.035]) w.rod([0, 0.02, z + offset], [x, 0.02, z + offset], 0.006, F.gilt)
     }
-    w.box([0, 0.01, 0.012], [0.184, 0.022, 0.82], F.jade)
-    for (let i = 0; i < 21; i++) {
-      const z = 0.415 - i * 0.04
-      w.box([0, 0.022, z], [0.166, 0.002, 0.002], F.brass)
-      for (const x of [-0.089, 0.089]) {
-        w.box([x, 0.037, z], [0.003, 0.031, 0.003], F.gilt)
-        if (i % 2 === 0) w.star([x, 0.057, z], 0.004, 0.009, F.amber)
-      }
-    }
-    for (const x of [-0.089, 0.089]) w.box([x, 0.05, 0.015], [0.006, 0.004, 0.825], F.brass)
+    causeway(w)
     w.local([0, 0.095, 0.315], turn(0), 0.063, () => {
       w.local(neg(Layout.arch), () => gate(w))
       passage(w)
       for (let i = 0; i < 4; i++) w.star([(i - 1.5) * 0.265, 1.008, 0.107], 0.061, 0.108, F.mint)
     })
   })
+}
+
+// The railed walkway down the middle of the table.
+function causeway(w: Workshop) {
+  w.box([0, 0.01, 0.012], [0.184, 0.022, 0.82], F.jade)
+  for (let i = 0; i < 21; i++) {
+    const z = 0.415 - i * 0.04
+    w.box([0, 0.022, z], [0.166, 0.002, 0.002], F.brass)
+    for (const x of [-0.089, 0.089]) {
+      w.box([x, 0.037, z], [0.003, 0.031, 0.003], F.gilt)
+      if (i % 2 === 0) w.star([x, 0.057, z], 0.004, 0.009, F.amber)
+    }
+  }
+  for (const x of [-0.089, 0.089]) w.box([x, 0.05, 0.015], [0.006, 0.004, 0.825], F.brass)
 }
 
 function pavilion(w: Workshop, index: number) {
@@ -560,6 +574,11 @@ function pavilion(w: Workshop, index: number) {
   })
   w.drum(sub(Layout.table, up(0.39)), 1.23, 0.81, F.jade)
   w.band(add(Layout.table, up(0.021)), 1.19, 0.059, F.gilt, 24)
+  pavilionRoom(w, index)
+}
+
+// Each pavilion carries a token of its room.
+function pavilionRoom(w: Workshop, index: number) {
   switch (index) {
     case 0:
       for (const x of [-3, 3]) {

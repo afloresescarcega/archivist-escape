@@ -79,24 +79,29 @@ export class WetContact {
       speed > 0.08 &&
       next < 0.24 &&
       distanceSq(this.origin, point) > 0.105 * 0.105
-    if (!(crossing || stirring)) return null
-    if (!(time - this.lastSound > (crossing ? 0.11 : 0.27))) return null
+    if (!crossing && !stirring) return null
+    if (time - this.lastSound <= (crossing ? 0.11 : 0.27)) return null
     this.lastSound = time
     this.origin = point
     const at: V = [point[0], surface, point[2]]
     if (!this.wet) return impact(at, 'droplets', energy)
-    switch (source) {
-      case ContactSource.shell:
-        return impact(at, 'chassis', 0.75)
-      case ContactSource.artifact: {
-        if (!crossing) return impact(at, 'sweep', 0.6 * energy, 0.88)
-        const rate = [1.34, 1, 0.71][state.measure]
-        const voice: WaterVoice = state.chapter === Chapter.cistern ? 'submergedBell' : 'wetGlass'
-        return impact(at, voice, Math.min(1, energy * factor(state.measure) + 0.14), rate)
-      }
-      default:
-        return impact(at, crossing && speed < 0.55 ? 'fingertip' : 'sweep', energy)
+    return voiced(at, source, state, crossing, speed, energy)
+  }
+}
+
+// The sound a contact makes as it enters or moves through the water.
+function voiced(at: V, source: ContactSource, state: Archive, crossing: boolean, speed: number, energy: number): Impact {
+  switch (source) {
+    case ContactSource.shell:
+      return impact(at, 'chassis', 0.75)
+    case ContactSource.artifact: {
+      if (!crossing) return impact(at, 'sweep', 0.6 * energy, 0.88)
+      const rate = [1.34, 1, 0.71][state.measure]
+      const voice: WaterVoice = state.chapter === Chapter.cistern ? 'submergedBell' : 'wetGlass'
+      return impact(at, voice, Math.min(1, energy * factor(state.measure) + 0.14), rate)
     }
+    default:
+      return impact(at, crossing && speed < 0.55 ? 'fingertip' : 'sweep', energy)
   }
 }
 

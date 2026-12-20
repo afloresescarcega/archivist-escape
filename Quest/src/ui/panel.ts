@@ -312,12 +312,7 @@ export function drawIcon(c: CanvasRenderingContext2D, icon: Icon, x: number, y: 
   c.lineWidth = 2.2
   c.lineCap = 'round'
   c.lineJoin = 'round'
-  const line = (...points: number[]) => {
-    c.beginPath()
-    c.moveTo(points[0], points[1])
-    for (let i = 2; i < points.length; i += 2) c.lineTo(points[i], points[i + 1])
-    c.stroke()
-  }
+  const line = (...points: number[]) => polyline(c, points)
   switch (icon) {
     case 'pause':
       c.fillRect(-6, -8, 4, 16)
@@ -333,18 +328,7 @@ export function drawIcon(c: CanvasRenderingContext2D, icon: Icon, x: number, y: 
       break
     case 'book':
     case 'bookFill':
-      c.beginPath()
-      c.moveTo(0, -6)
-      c.quadraticCurveTo(-5, -9, -10, -7)
-      c.lineTo(-10, 7)
-      c.quadraticCurveTo(-5, 5, 0, 8)
-      c.quadraticCurveTo(5, 5, 10, 7)
-      c.lineTo(10, -7)
-      c.quadraticCurveTo(5, -9, 0, -6)
-      c.closePath()
-      if (icon === 'bookFill') c.fill()
-      c.stroke()
-      if (icon === 'book') line(0, -6, 0, 8)
+      drawBook(c, icon === 'bookFill')
       break
     case 'question':
       c.font = `700 20px ${FONTS.sans}`
@@ -386,13 +370,7 @@ export function drawIcon(c: CanvasRenderingContext2D, icon: Icon, x: number, y: 
       line(-6, 2, 0, 8, 6, 2)
       break
     case 'waves':
-      for (const dy of [-5, 1, 7]) {
-        c.beginPath()
-        c.moveTo(-9, dy)
-        c.bezierCurveTo(-5, dy - 4, -2, dy + 4, 0, dy)
-        c.bezierCurveTo(2, dy - 4, 5, dy + 4, 9, dy)
-        c.stroke()
-      }
+      drawWaves(c)
       break
     case 'hand':
       c.beginPath()
@@ -423,45 +401,90 @@ export function drawIcon(c: CanvasRenderingContext2D, icon: Icon, x: number, y: 
       break
     case 'reset':
     case 'back':
-      c.beginPath()
-      c.arc(0, 1, 7, icon === 'reset' ? -Math.PI * 0.6 : -Math.PI * 0.9, icon === 'reset' ? Math.PI * 1.2 : Math.PI * 0.1)
-      c.stroke()
-      if (icon === 'reset') line(-6, -9, -3.5, -5.5, -8, -3.5)
-      else line(-10, -3, -6, 1, -2, -3)
+      drawTurn(c, icon === 'reset')
       break
     case 'dotted':
-      for (let i = 0; i < 10; i++) {
-        const a = (i / 10) * Math.PI * 2
-        c.beginPath()
-        c.arc(Math.cos(a) * 7, Math.sin(a) * 7, 1.2, 0, Math.PI * 2)
-        c.fill()
-      }
+      drawDots(c)
       break
     case 'speaker':
     case 'mute':
-      c.beginPath()
-      c.moveTo(-9, -3)
-      c.lineTo(-5, -3)
-      c.lineTo(0, -8)
-      c.lineTo(0, 8)
-      c.lineTo(-5, 3)
-      c.lineTo(-9, 3)
-      c.closePath()
-      c.fill()
-      if (icon === 'speaker') {
-        c.beginPath()
-        c.arc(1, 0, 5, -0.9, 0.9)
-        c.stroke()
-        c.beginPath()
-        c.arc(1, 0, 9, -0.9, 0.9)
-        c.stroke()
-      } else {
-        line(4, -4, 10, 4)
-        line(10, -4, 4, 4)
-      }
+      drawSpeaker(c, icon === 'mute')
       break
   }
   c.restore()
+}
+
+function polyline(c: CanvasRenderingContext2D, points: number[]) {
+  c.beginPath()
+  c.moveTo(points[0], points[1])
+  for (let i = 2; i < points.length; i += 2) c.lineTo(points[i], points[i + 1])
+  c.stroke()
+}
+
+function drawBook(c: CanvasRenderingContext2D, filled: boolean) {
+  c.beginPath()
+  c.moveTo(0, -6)
+  c.quadraticCurveTo(-5, -9, -10, -7)
+  c.lineTo(-10, 7)
+  c.quadraticCurveTo(-5, 5, 0, 8)
+  c.quadraticCurveTo(5, 5, 10, 7)
+  c.lineTo(10, -7)
+  c.quadraticCurveTo(5, -9, 0, -6)
+  c.closePath()
+  if (filled) c.fill()
+  c.stroke()
+  if (!filled) polyline(c, [0, -6, 0, 8])
+}
+
+function drawWaves(c: CanvasRenderingContext2D) {
+  for (const dy of [-5, 1, 7]) {
+    c.beginPath()
+    c.moveTo(-9, dy)
+    c.bezierCurveTo(-5, dy - 4, -2, dy + 4, 0, dy)
+    c.bezierCurveTo(2, dy - 4, 5, dy + 4, 9, dy)
+    c.stroke()
+  }
+}
+
+// A circular arrow: reset turns clockwise, back turns the other way.
+function drawTurn(c: CanvasRenderingContext2D, reset: boolean) {
+  c.beginPath()
+  if (reset) c.arc(0, 1, 7, -Math.PI * 0.6, Math.PI * 1.2)
+  else c.arc(0, 1, 7, -Math.PI * 0.9, Math.PI * 0.1)
+  c.stroke()
+  if (reset) polyline(c, [-6, -9, -3.5, -5.5, -8, -3.5])
+  else polyline(c, [-10, -3, -6, 1, -2, -3])
+}
+
+function drawDots(c: CanvasRenderingContext2D) {
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2
+    c.beginPath()
+    c.arc(Math.cos(a) * 7, Math.sin(a) * 7, 1.2, 0, Math.PI * 2)
+    c.fill()
+  }
+}
+
+function drawSpeaker(c: CanvasRenderingContext2D, muted: boolean) {
+  c.beginPath()
+  c.moveTo(-9, -3)
+  c.lineTo(-5, -3)
+  c.lineTo(0, -8)
+  c.lineTo(0, 8)
+  c.lineTo(-5, 3)
+  c.lineTo(-9, 3)
+  c.closePath()
+  c.fill()
+  if (muted) {
+    polyline(c, [4, -4, 10, 4])
+    polyline(c, [10, -4, 4, 4])
+    return
+  }
+  for (const r of [5, 9]) {
+    c.beginPath()
+    c.arc(1, 0, r, -0.9, 0.9)
+    c.stroke()
+  }
 }
 
 export class Panel {
