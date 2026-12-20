@@ -1,0 +1,396 @@
+// Ported from the Gallery in Game/World/Gallery.swift and the drag handling in Grasp.swift.
+import * as THREE from 'three'
+import { Archive, Chapter, Command, factor, usesWater } from '../engine/archive'
+import { Grip, Layout } from '../engine/handling'
+import { add, FRONT, mul, RIGHT, sub, TAU, turn, UP, V } from '../engine/math'
+import { Part, receivesLightmap, travelsWithPlayer } from './blueprint'
+import { BuiltLayer, BuiltRoom } from './build'
+import { Palette } from './palette'
+import { Tide } from './tide'
+
+const quat = (q: { x: number; y: number; z: number; w: number }) => new THREE.Quaternion(q.x, q.y, q.z, q.w)
+const qturn = (angle: number, axis: V = UP) => quat(turn(angle, axis))
+
+interface Tween {
+  from: THREE.Vector3
+  to: THREE.Vector3
+  fromScale: number
+  toScale: number
+  elapsed: number
+  duration: number
+}
+
+export interface Target {
+  part: Part
+  box: THREE.Box3
+}
+
+export class Gallery {
+  readonly root = new THREE.Group()
+  readonly architecture = new THREE.Group()
+  readonly parts = new Map<Part, THREE.Mesh>()
+  readonly targets: Target[] = []
+  game: Archive
+  triangles = 0
+  draws = 0
+  lightmapped = false
+  grip: Grip | null = null
+  suspended: V | null = null
+  tide: Tide | null = null
+  private elapsed = 0
+  private drift = 0
+  private millAngle = 0
+  private transferTime: number | null = null
+  private tween: Tween | null = null
+  private readonly materials = new Map<string, THREE.Material>()
+
+  constructor(initial: Archive, built: BuiltRoom, palette: Palette, lightmap: THREE.Texture | null) {
+    this.game = initial.clone()
+    this.lightmapped = built.mapped
+    this.root.add(this.architecture)
+    if (lightmap && built.mapped) {
+      this.materials.set('hall', new THREE.MeshBasicMaterial({ map: lightmap, toneMapped: false }))
+    }
+    for (const layer of built.layers) this.addLayer(layer, palette, initial.chapter)
+    if (usesWater(initial.chapter)) {
+      const basin = new Tide(palette)
+      this.architecture.add(basin.root)
+      this.triangles += basin.triangles
+      this.draws += 2
+      this.tide = basin
+    }
+    this.configureTargets()
+    for (const p of ['clasp', 'accept', 'reject'] as Part[]) this.enable(p, false)
+    this.sync(initial, false)
+  }
+
+  private addLayer(layer: BuiltLayer, palette: Palette, chapter: Chapter) {
+    const key = materialKey(layer.part)
+    if (!this.materials.has(key)) this.materials.set(key, palette.material(key, chapter))
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(layer.positions, 3))
+    geometry.setAttribute('uv', new THREE.BufferAttribute(layer.uv, 2))
+    geometry.setIndex(new THREE.BufferAttribute(layer.index, 1))
+    geometry.computeBoundingSphere()
+    const model = new THREE.Mesh(geometry, this.materials.get(key)!)
+    model.position.set(...layer.position)
+    model.name = layer.part
+    if (layer.parent) {
+      this.parts.get(layer.parent)?.add(model)
+    } else {
+      this.parts.set(layer.part, model)
+      ;(travelsWithPlayer(layer.part) ? this.root : this.architecture).add(model)
+    }
+    this.triangles += layer.index.length / 3
+    this.draws += 1
+  }
+
+  dispose() {
+    this.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose())
+    for (const m of this.materials.values()) m.dispose()
+  }
+
+  enable(part: Part, value: boolean) {
+    const p = this.parts.get(part)
+    if (p) p.visible = value
+  }
+
+  private configureTargets() {
+    const target = (part: Part, size: V, center: V = [0, 0, 0]) => {
+      if (!this.parts.has(part)) return
+      const half = mul(size, 0.5)
+      this.targets.push({ part, box: new THREE.Box3(new THREE.Vector3(...sub(center, half)), new THREE.Vector3(...add(center, half))) })
+    }
+    target('artifact', [0.296, 0.342, 0.285])
+    target('journal', [0.291, 0.224, 0.104])
+    target('carrier', [0.233, 0.337, 0.19])
+    for (const site of ['cradle', 'middle', 'receiver'] as const) {
+      target(site, [0.435, 0.32, 0.4], add(Layout.socket(site), mul(UP, 0.019)))
+    }
+    target('passage', [1.69, 1.88, 0.12])
+    target('model', [0.178, 0.18, 0.093], add(Layout.table, [0, 0.095, 0.315]))
+  }
+
+  targetsEnabled = true
+
+  // Ray test against the trigger boxes, in each part's own space.
+  pick(ray: THREE.Ray): { part: Part; distance: number; point: THREE.Vector3 } | null {
+    if (!this.targetsEnabled || !this.root.visible) return null
+    let best: { part: Part; distance: number; point: THREE.Vector3 } | null = null
+    const inverse = new THREE.Matrix4()
+    const local = new THREE.Ray()
+    const hit = new THREE.Vector3()
+    for (const t of this.targets) {
+      const model = this.parts.get(t.part)!
+      if (!isShown(model)) continue
+      model.updateWorldMatrix(true, false)
+      inverse.copy(model.matrixWorld).invert()
+      local.copy(ray).applyMatrix4(inverse)
+      if (!local.intersectBox(t.box, hit)) continue
+      const world = hit.clone().applyMatrix4(model.matrixWorld)
+      const distance = world.distanceTo(ray.origin)
+      if (!best || distance < best.distance) best = { part: t.part, distance, point: world }
+    }
+    return best
+  }
+
+  sync(state: Archive, animated: boolean) {
+    const old = this.game
+    this.game = state.clone()
+    if (state.chapter === Chapter.escaped) return
+    if (state.chapter === Chapter.table) {
+      this.syncTable(state.bodyStep)
+      return
+    }
+    if (state.sealed && !old.sealed && animated) this.transferTime = 0
+    else if (!animated) this.transferTime = null
+    const transferring = this.transferTime != null
+    this.enable('stream', transferring)
+    this.enable('cargo', state.completed > (transferring ? 1 : 0))
+    this.enable('receipt', state.sealed && !transferring)
+    this.enable('passage', state.sealed && !transferring)
+    this.enable('prism', !state.sealed || transferring)
+    this.enable('artifact', !state.sealed)
+    this.enable('signal', state.chapter === Chapter.meridian ? state.primed : state.flooded)
+    this.tide?.sync(state, old, animated)
+    this.turnWheels()
+    this.syncArtifact(state, old, animated)
+    const spin = state.inverted ? qturn(Math.PI, FRONT) : new THREE.Quaternion()
+    this.parts.get('outer')?.quaternion.copy(spin.clone().multiply(qturn(-0.41)))
+    this.parts.get('inner')?.quaternion.copy(spin.clone().multiply(qturn(0.74)).multiply(qturn(0.45, RIGHT)))
+  }
+
+  // At the table the room scales around you as your body steps down.
+  private syncTable(step: number) {
+    this.enable('cargo', true)
+    const scales = [1, 4, 16]
+    const eyes: V[] = [[0, 0, 0], add(Layout.table, [0, 0.328, 0.895]), add(Layout.table, [0, 0.1, 0.503])]
+    const scale = scales[step]
+    this.architecture.scale.setScalar(scale)
+    this.architecture.position.set(...mul(eyes[step], -scale))
+    this.enable('journal', step === 0)
+  }
+
+  private syncArtifact(state: Archive, old: Archive, animated: boolean) {
+    const changed =
+      state.site !== old.site ||
+      state.measure !== old.measure ||
+      state.flooded !== old.flooded ||
+      state.inverted !== old.inverted
+    const travel = animated && changed
+    if (state.site !== 'hand') this.suspended = null
+    if (this.suspended) this.suspended = Grip.restingPoint(this.suspended, state.measure)
+    const model = this.parts.get('artifact')
+    if (this.grip && model && state.site === 'hand') {
+      const p = model.position.toArray() as V
+      this.moveGrip(p, this.grip.target(p, state), state)
+    } else if (!this.grip && (travel || !animated)) {
+      this.place(this.suspended ?? Layout.position(state), factor(state.apparent), travel, 0.35)
+    }
+  }
+
+  place(position: V, scale: number, animated: boolean, duration: number) {
+    const entity = this.parts.get('artifact')
+    if (!entity) return
+    if (animated) {
+      this.tween = {
+        from: entity.position.clone(),
+        to: new THREE.Vector3(...position),
+        fromScale: entity.scale.x,
+        toScale: scale,
+        elapsed: 0,
+        duration,
+      }
+    } else {
+      this.tween = null
+      entity.position.set(...position)
+      entity.scale.setScalar(scale)
+    }
+  }
+
+  private stepTween(dt: number) {
+    const t = this.tween
+    const entity = this.parts.get('artifact')
+    if (!t || !entity) return
+    t.elapsed += dt
+    const f = Math.min(1, t.elapsed / t.duration)
+    const e = f * f * (3 - 2 * f)
+    entity.position.lerpVectors(t.from, t.to, e)
+    entity.scale.setScalar(t.fromScale + (t.toScale - t.fromScale) * e)
+    if (f >= 1) this.tween = null
+  }
+
+  animate(dt: number) {
+    const step = Math.min(0.05, dt)
+    this.stepTween(step)
+    this.elapsed += step
+    const t = this.elapsed
+    const direction = this.game.inverted ? -1 : 1
+    this.drift += step * direction
+    const part = (p: Part) => this.parts.get(p)
+    const mist = part('mist')
+    if (mist) {
+      mist.quaternion.copy(qturn(0.019 * t))
+      mist.position.y = 0.3 * Math.sin(t * 0.19)
+    }
+    part('highMist')?.quaternion.copy(qturn(-0.008 * t))
+    const ferries = part('ferries')
+    if (ferries) {
+      ferries.quaternion.copy(qturn(t * 0.046))
+      ferries.position.y = 0.082 * Math.sin(t * 0.91)
+    }
+    const embers = part('embers')
+    if (embers) {
+      embers.quaternion.copy(qturn(-0.011 * t))
+      embers.position.y = 0.53 * Math.sin(0.27 * t) + (this.game.sealed ? 1.8 : 0)
+    }
+    if (this.game.flooded) {
+      this.millAngle += step * direction * 0.43
+      this.turnWheels()
+    }
+    const papers = part('papers')
+    if (papers) {
+      papers.quaternion.copy(qturn(this.drift * 0.018))
+      papers.position.y = 0.14 * Math.sin(t * 0.41) + (this.game.inverted ? 0.48 : 0)
+    }
+    part('wreckage')?.quaternion.copy(qturn(-t * 0.004))
+    part('outer')?.quaternion.copy(qturn(-0.46 + 0.36 * Math.sin(t * 0.23)).multiply(qturn(this.drift * 0.149, FRONT)))
+    part('inner')?.quaternion.copy(
+      qturn(0.83 + 0.32 * Math.sin(t * 0.29))
+        .multiply(qturn(0.51, RIGHT))
+        .multiply(qturn(-this.drift * 0.224, FRONT)),
+    )
+    if (this.transferTime != null) {
+      this.serialize(this.transferTime + step)
+    } else if (!this.game.sealed) {
+      const prism = part('prism')
+      if (prism) {
+        prism.quaternion.copy(qturn(t * 0.16))
+        prism.position.y = Layout.arch[1] + 0.029 * Math.sin(t * 0.97)
+      }
+    }
+    const journal = part('journal')
+    if (journal) journal.position.y = Layout.journal[1] + 0.012 * Math.sin(t * 0.82)
+  }
+
+  private turnWheels() {
+    if (!usesWater(this.game.chapter)) return
+    const angle = this.game.chapter === Chapter.cistern ? 0.87 : 1.27
+    this.parts.get('wheelLeft')?.quaternion.copy(qturn(angle).multiply(qturn(this.millAngle, FRONT)))
+    this.parts.get('wheelRight')?.quaternion.copy(qturn(-angle).multiply(qturn(-this.millAngle, FRONT)))
+  }
+
+  private serialize(time: number) {
+    const phase = Math.min(1, time / 1.84)
+    const eased = phase * phase * (3 - 2 * phase)
+    const offset = add(mul(sub(Layout.carrier, Layout.arch), eased), mul(UP, 0.48 * Math.sin(phase * Math.PI)))
+    this.parts.get('stream')?.quaternion.copy(qturn(phase * TAU))
+    for (const p of ['stream', 'prism'] as Part[]) {
+      const m = this.parts.get(p)
+      if (!m) continue
+      m.position.set(...add(Layout.arch, offset))
+      m.scale.setScalar(1 + (Layout.cargoScale - 1) * eased)
+    }
+    if (phase >= 0.5) this.enable('passage', true)
+    if (phase >= 1) {
+      this.transferTime = null
+      this.enable('stream', false)
+      this.enable('prism', false)
+      this.enable('cargo', true)
+      this.enable('receipt', true)
+    } else {
+      this.transferTime = time
+    }
+  }
+
+  // MARK: Carrying (Grasp.swift)
+
+  carry(translation: V, state: Archive, released: boolean, animated: boolean, apply: (c: Command) => Archive) {
+    const model = this.parts.get('artifact')
+    if (state.chapter !== this.game.chapter || state.chapter >= Chapter.table || state.sealed || !model) return
+    let current = state
+    if (!this.grip) {
+      if (released) return
+      if (state.chapter === Chapter.confluence && state.primed) return
+      this.tween = null
+      this.grip = new Grip(model.position.toArray() as V, state.site)
+      if (state.site !== 'hand') current = apply({ kind: 'tap', site: state.site })
+      this.suspended = null
+    }
+    const held = this.grip
+    if (current.site !== 'hand' || !held) {
+      this.releaseGrip(current, false, animated)
+      return
+    }
+    const position = held.position(translation)
+    const destination = held.target(position, current)
+    this.moveGrip(position, destination, current)
+    if (!released) return
+    if (destination) current = apply({ kind: 'tap', site: destination })
+    const keep = destination == null && (held.moved || held.source === 'hand')
+    this.releaseGrip(current, keep, animated)
+  }
+
+  moveGrip(p: V, site: ReturnType<Grip['target']>, state: Archive) {
+    const model = this.parts.get('artifact')
+    if (!this.grip || !model) return
+    model.position.set(...p)
+    model.scale.setScalar(factor(state.measure))
+    const clasp = this.parts.get('clasp')
+    if (clasp) {
+      clasp.visible = true
+      clasp.position.copy(model.position)
+      clasp.quaternion.copy(model.quaternion)
+      clasp.scale.copy(model.scale)
+    }
+    this.enable('accept', false)
+    this.enable('reject', false)
+    if (!site) return
+    const preview = state.clone()
+    const valid = preview.play({ kind: 'tap', site }).cue !== 'blocked'
+    const guide = this.parts.get(valid ? 'accept' : 'reject')
+    if (guide) {
+      guide.position.set(...add(Layout.socket(site), mul(UP, 0.019)))
+      guide.visible = true
+    }
+  }
+
+  releaseGrip(game: Archive, suspend: boolean, animated: boolean) {
+    if (!this.grip) return
+    this.grip = null
+    for (const p of ['clasp', 'accept', 'reject'] as Part[]) this.enable(p, false)
+    const model = this.parts.get('artifact')
+    if (suspend && game.site === 'hand' && model) {
+      this.suspended = Grip.restingPoint(model.position.toArray() as V, game.measure)
+    }
+    this.place(this.suspended ?? Layout.position(game), factor(game.apparent), animated, 0.21)
+  }
+
+  // The point the water feels when the archivist carries an object.
+  heldObjectBottom(): V | null {
+    const model = this.parts.get('artifact')
+    if (this.game.site !== 'hand' || !model) return null
+    return [model.position.x, model.position.y - 0.115 * model.scale.y, model.position.z]
+  }
+}
+
+export function isShown(object: THREE.Object3D): boolean {
+  for (let o: THREE.Object3D | null = object; o; o = o.parent) if (!o.visible) return false
+  return true
+}
+
+function materialKey(part: Part): Part {
+  switch (part) {
+    case 'sky':
+    case 'warm':
+    case 'cool':
+    case 'mist':
+    case 'shafts':
+    case 'beyond':
+      return part
+    case 'highMist':
+      return 'mist'
+    default:
+      return receivesLightmap(part) ? 'hall' : 'artifact'
+  }
+}
