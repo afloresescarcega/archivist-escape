@@ -18,6 +18,10 @@ The 18-second crossing preview shows the Scriptorium, the Cistern and the Meridi
 
 All art and audio ship in the app. Play works offline. The Xcode project is ready to open. The separate Swift package runs the puzzle, gesture and water-contact tests.
 
+### Meta Quest 3
+
+The [Quest](Quest) folder contains a WebXR port that runs in the Meta Quest Browser with controllers or hand tracking. It uses the same art, audio and baked lighting. See [Quest/README.md](Quest/README.md) to play it on a headset or a computer.
+
 ## At the table
 
 - Look at an object, pinch and hold, then move your hand to carry it. Release over a mint rim to dock. A coral rim means the current scale or room conditions prevent docking. You can still click or pinch the labels to lift and place.
@@ -80,4 +84,5 @@ The baked assets are included. Run [Scripts/bake.sh](Scripts/bake.sh) on a Mac a
 - [Game/Interface](Game/Interface) contains the title, spatial gestures, console and journal.
 - [Scripts](Scripts) contains the procedural icon, material and audio generators and the Mac renderer. The score and water sound generators use Python 3 and FFmpeg.
 - [Art sources](Documentation/Art.md) documents the two original paintings and their generation prompts.
+- [Quest](Quest) contains the WebXR port for Meta Quest 3.
 - [project.yml](project.yml) is the XcodeGen specification. Run `xcodegen generate` if you change the project structure.

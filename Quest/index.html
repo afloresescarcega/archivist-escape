@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#061518" />
+    <link rel="icon" href="./icons/icon-192.png" type="image/png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>The Last Index</title>
+  </head>
+  <body>
+    <main id="cover" class="cover" aria-labelledby="title">
+      <div class="cover-art" aria-hidden="true"></div>
+      <div class="cover-shade" aria-hidden="true"></div>
+      <div class="cover-content">
+        <header class="cover-header">
+          <svg class="seal" viewBox="0 0 60 60" aria-hidden="true">
+            <circle cx="30" cy="30" r="21" fill="none" stroke="currentColor" stroke-width="1.7" />
+            <circle cx="30" cy="30" r="25.5" fill="none" stroke="currentColor" stroke-width="0.8" />
+            <path d="M30 0 44 30 30 60 16 30Z" fill="none" stroke="currentColor" stroke-width="1.5" />
+            <path d="M30 14 38 30 30 46 22 30Z" fill="currentColor" />
+            <path d="M0 30H60" stroke="currentColor" stroke-width="1" />
+          </svg>
+          <span class="inscription">Pelagos&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;&nbsp;Civic Archive</span>
+          <span class="spacer"></span>
+          <button id="sound" class="round" type="button" aria-label="Mute sound"></button>
+        </header>
+        <h1 id="title" class="title" aria-label="The Last Index">
+          <span class="title-top">The Last</span>
+          <span class="title-bottom">Index</span>
+        </h1>
+        <p id="summary" class="summary"></p>
+        <div class="actions">
+          <button id="begin" class="command primary" type="button">
+            <span id="begin-label">Begin passage</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
+          </button>
+          <button id="guide-open" class="command" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Zm0 0v14" /></svg>
+            <span>Field guide</span>
+          </button>
+          <button id="flat" class="command quiet" type="button" hidden>Preview on this screen</button>
+        </div>
+        <footer class="cover-footer">
+          <span id="status">Full immersion&nbsp;&nbsp;·&nbsp;&nbsp;Play seated or standing</span>
+          <button id="restart" class="link" type="button" hidden>Start over</button>
+        </footer>
+      </div>
+      <section id="guide" class="sheet" hidden aria-labelledby="guide-title">
+        <div class="card">
+          <div class="card-header">
+            <span class="inscription">Operator handbook</span>
+            <button id="guide-close" class="round" type="button" aria-label="Close guide">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            </button>
+          </div>
+          <h2 id="guide-title">Working the index</h2>
+          <dl>
+            <dt>Lift and place</dt>
+            <dd>Point at an object and hold the trigger, or pinch with your hand. Drag it to a green rim and let go. You can also select the labels.</dd>
+            <dt>Change scale</dt>
+            <dd>Flick the thumbstick up or down while you hold an object. With hands, pinch with both and stretch. The minus and plus buttons work too.</dd>
+            <dt>Keep the grid alive</dt>
+            <dd>Restore each room and serialize its records. Select the four diamonds to inspect your carry crystal. Progress saves automatically.</dd>
+            <dt>Listen for others</dt>
+            <dd>Open the floating book to read surviving fragments. Use the question mark for a clue or the pause control to recenter.</dd>
+          </dl>
+        </div>
+      </section>
+      <section id="confirm" class="sheet" hidden aria-labelledby="confirm-title">
+        <div class="card small">
+          <h2 id="confirm-title">Replace this passage?</h2>
+          <p>Your saved chamber and recovered fragments will be cleared.</p>
+          <div class="actions">
+            <button id="confirm-cancel" class="command" type="button">Cancel</button>
+            <button id="confirm-ok" class="command danger" type="button">Start over</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <div id="flat-hud" class="flat-hud" hidden>
+      Drag to look&nbsp;&nbsp;·&nbsp;&nbsp;Click to use&nbsp;&nbsp;·&nbsp;&nbsp;Drag an object to carry it&nbsp;&nbsp;·&nbsp;&nbsp;Scroll to resize&nbsp;&nbsp;·&nbsp;&nbsp;Esc to pause
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
