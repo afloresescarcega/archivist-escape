@@ -2,6 +2,8 @@
 // It runs as an immersive-vr WebXR session on Quest 3, or on a flat screen with a mouse.
 import * as THREE from 'three'
 import { Archive, Chapter, ArchiveData, isRoom, Measure, Site } from './engine/archive'
+import { RESIDENTS } from './engine/choir'
+import { impact } from './engine/fluid'
 import { Layout } from './engine/handling'
 import { V } from './engine/math'
 import { Session } from './session'
@@ -9,14 +11,16 @@ import { BuiltRoom, buildRoom, loadLightmapWords } from './world/build'
 import { Part } from './world/blueprint'
 import { Gallery, isShown } from './world/gallery'
 import { lightmapURL, loadTexture, Palette, reveal } from './world/palette'
+import { ChoirView } from './world/choir'
 import { Crossing, PassageScene } from './world/passage'
 import { Button, Panel } from './ui/panel'
-import { CONSOLE_WIDTH, drawConsole, drawFolio, drawSite, drawStatus, FOLIO_WIDTH, SITE_WIDTH } from './ui/views'
+import { CAPTION_WIDTH, CONSOLE_WIDTH, drawCaption, drawConsole, drawFolio, drawSite, drawStatus, FOLIO_WIDTH, SITE_WIDTH } from './ui/views'
 import { Illumination } from './world/builders'
 
 type Hover =
   | { kind: 'panel'; panel: Panel; button: Button | null; distance: number; point: THREE.Vector3 }
   | { kind: 'part'; part: Part; distance: number; point: THREE.Vector3 }
+  | { kind: 'light'; id: number; distance: number; point: THREE.Vector3 }
 
 interface Pointer {
   id: string
@@ -31,6 +35,7 @@ interface Pointer {
   hand: THREE.InstancedMesh | null
   body: THREE.Object3D | null
   stick: { flicked: boolean }
+  felt: string // What the controller last ticked for, so each target is felt once.
 }
 
 interface Drag {
@@ -84,7 +89,7 @@ export class Stage {
   private readonly worker: Worker | null = null
   private readonly jobs = new Map<number, (room: BuiltRoom | null) => void>()
   private nextJob = 1
-  private readonly panels: { console: Panel; folio: Panel; status: Panel; sites: Record<Site, Panel> }
+  private readonly panels: { console: Panel; folio: Panel; status: Panel; caption: Panel; sites: Record<Site, Panel> }
   private readonly pointers = new Map<string, Pointer>()
   private drag: Drag | null = null
   private magnify: { pointer: Pointer; distance: number; start: number | null } | null = null
@@ -100,6 +105,11 @@ export class Stage {
   private syncedRoom: Gallery | null = null
   private elapsed = 0
   private wheelTime = 0
+  private choir: ChoirView | null = null
+  private choirRoom: Gallery | null = null
+  private caption: { id: number; until: number } | null = null
+  private nextBeacon = 0
+  private answerAt: number | null = null
   onExit?: () => void
 
   constructor(
@@ -126,6 +136,7 @@ export class Stage {
       console: new Panel('console', CONSOLE_WIDTH, 280, (p) => drawConsole(p, session)),
       folio: new Panel('folio', FOLIO_WIDTH, 900, (p) => drawFolio(p, session, leave)),
       status: new Panel('status', 520, 260, (p) => drawStatus(p, session, this.failed, this.elapsed * 6, leave)),
+      caption: new Panel('caption', CAPTION_WIDTH, 260, (p) => drawCaption(p, session, this.caption?.id ?? 0), true),
       sites: {
         cradle: new Panel('cradle', SITE_WIDTH, 60, (p) => drawSite(p, session, 'cradle'), true),
         middle: new Panel('middle', SITE_WIDTH, 60, (p) => drawSite(p, session, 'middle'), true),
@@ -157,7 +168,7 @@ export class Stage {
 
   private allPanels(): Panel[] {
     const p = this.panels
-    return [p.console, p.folio, p.status, p.sites.cradle, p.sites.middle, p.sites.receiver]
+    return [p.console, p.folio, p.status, p.caption, p.sites.cradle, p.sites.middle, p.sites.receiver]
   }
 
   private resize() {
@@ -231,6 +242,10 @@ export class Stage {
       if (child.userData.room) this.anchor.remove(child)
     }
     this.failed = false
+    this.choir?.clear()
+    this.choirRoom = null
+    this.caption = null
+    this.answerAt = null
     this.session.leave()
     this.onExit?.()
   }
@@ -292,6 +307,11 @@ export class Stage {
 
   private install(room: Gallery) {
     room.root.userData.room = true
+    room.onRing = (at) => this.ring(at)
+    room.onRebound = (at, speed) => {
+      this.session.rebound(at, speed)
+      this.choir?.ripple(at, 0.55)
+    }
     if (room.tide) room.tide.onImpact = (event) => this.session.splash(event)
     this.anchor.add(room.root)
     if (this.crossing) {
@@ -332,6 +352,7 @@ export class Stage {
     if (!session.sheet) this.update(dt)
     else if (this.drag) this.cancelGrip()
     this.continueDrag()
+    this.updateChoir(dt)
     session.soundscape.listen(this.listener())
     this.renderer.render(this.scene, this.camera)
   }
@@ -396,6 +417,11 @@ export class Stage {
     if (!pointer.body) return
     pointer.body.visible = !!g
     if (!g) return
+    // The brass ring at the controller's tip stirs the water, as a fingertip does.
+    const tip = new THREE.Vector3(0, 0.01, -0.05).applyMatrix4(new THREE.Matrix4().fromArray(g.transform.matrix))
+    const local = this.anchor.worldToLocal(tip).toArray() as V
+    if (source.handedness === 'left') this.fingertips.left = local
+    else this.fingertips.right = local
     pointer.body.matrix.fromArray(g.transform.matrix)
     pointer.body.matrixWorldNeedsUpdate = true
   }
@@ -523,6 +549,108 @@ export class Stage {
       )
     }
     if (room) room.enable('artifact', playing && !game.sealed)
+    const caption = this.caption
+    const at = caption && caption.until > this.elapsed ? this.choir?.position(caption.id) : null
+    // Beside the light, but always at a comfortable reading distance.
+    const beside = at && new THREE.Vector3(...at).setLength(1.2).add(new THREE.Vector3(0, -0.21, 0))
+    // Keep clear of the farewell.
+    if (beside && game.chapter === Chapter.escaped) beside.x = (beside.x < 0 ? -1 : 1) * Math.max(0.74, Math.abs(beside.x))
+    attach(this.panels.caption, (beside?.toArray() ?? [0, 0, -1]) as V, 0.46, !!beside && !session.crossing, `${v}|${caption?.id}`)
+  }
+
+  // MARK: Residents
+
+  private updateChoir(dt: number) {
+    const { session } = this
+    const room = this.current
+    const chapter = session.game.chapter
+    const settled = room != null && room.game.chapter === chapter && !session.crossing
+    if (!this.choir) {
+      this.choir = new ChoirView()
+      this.anchor.add(this.choir.root)
+    }
+    const choir = this.choir
+    // Residents talk while the farewell is open, but wait behind any other folio.
+    choir.root.visible = settled && (!session.sheet || chapter === Chapter.escaped)
+    if (!choir.root.visible) return
+    const arrived = room !== this.choirRoom
+    if (arrived) {
+      choir.clear()
+      this.choirRoom = room
+      this.caption = null
+      this.nextBeacon = this.elapsed + 5
+      this.answerAt = chapter >= Chapter.table ? this.elapsed + 1.6 : null
+    }
+    const fresh = choir.show(session.choir.present(chapter), chapter)
+    const beckons = new Map<number, THREE.Ray>()
+    const inverse = this.anchor.matrixWorld.clone().invert()
+    for (const { hover, ray } of this.pointers.values()) {
+      if (hover?.kind === 'light') beckons.set(hover.id, ray.clone().applyMatrix4(inverse))
+    }
+    const hands = [this.fingertips.left, this.fingertips.right].filter((p) => p != null)
+    const touched = choir.update(dt, this.reduced, (id) => session.choir.knows(id), beckons, hands)
+    for (const id of touched) this.greet(id)
+    if (!arrived) for (const id of fresh) this.callOut(id)
+    if (this.answerAt != null && this.elapsed >= this.answerAt) {
+      this.answerAt = null
+      choir.sing(session.rollCall((id) => choir.position(id)))
+    }
+    if (this.elapsed >= this.nextBeacon) {
+      this.nextBeacon = this.elapsed + 6
+      const waiting = session.choir.present(chapter).filter((id) => !session.choir.knows(id))
+      if (waiting.length) this.callOut(waiting[Math.floor(this.elapsed / 6) % waiting.length])
+    }
+  }
+
+  private callOut(id: number) {
+    const at = this.choir?.position(id)
+    if (!at) return
+    this.choir!.flare(id)
+    this.session.beacon(id, at)
+  }
+
+  private greet(id: number) {
+    const at = this.choir?.position(id)
+    if (!at) return
+    const first = this.session.greet(id, at)
+    this.choir!.flare(id)
+    this.caption = { id, until: this.elapsed + 3 + RESIDENTS[id].line.length * 0.05 }
+    this.nextBeacon = this.elapsed + 6
+    if (first && !this.reduced) this.choir!.ripple(at, 0.45)
+    this.feel(null, first ? 0.6 : 0.3, 70)
+  }
+
+  private ring(at: V) {
+    const choir = this.choir
+    if (!choir) return
+    const beats = this.session.ring(at, (id) => choir.position(id))
+    if (!beats) return
+    choir.sing(beats)
+    this.feel(this.drag?.pointer ?? null, 0.8, 90)
+    if (this.reduced) return
+    choir.ripple(at, 3.4)
+    this.current?.stir()
+    this.current?.tide?.ripple(at, 1)
+  }
+
+  // Controller haptics. Null plays on every controller. Hands have none.
+  private feel(pointer: Pointer | null, strength: number, ms: number) {
+    for (const p of pointer ? [pointer] : this.pointers.values()) {
+      const pad = p.source?.gamepad as (Gamepad & { hapticActuators?: { pulse?: (v: number, ms: number) => unknown }[] }) | undefined
+      pad?.hapticActuators?.[0]?.pulse?.(strength, ms)
+    }
+  }
+
+  // One tick as a pointer finds something to use, or a carried object finds its mount.
+  private tickFor(pointer: Pointer) {
+    const { hover } = pointer
+    let target = ''
+    if (this.drag?.pointer === pointer) target = this.current?.docking ? `dock-${this.current.docking}` : ''
+    else if (hover?.kind === 'light') target = `light-${hover.id}`
+    else if (hover?.kind === 'part' && this.tappable(hover.part)) target = hover.part
+    else if (hover?.kind === 'panel' && hover.button?.enabled) target = `${hover.panel.name}-${hover.button.id}`
+    if (target && target !== pointer.felt) this.feel(pointer, target.startsWith('dock') ? 0.5 : 0.15, target.startsWith('dock') ? 40 : 12)
+    pointer.felt = target
   }
 
   // MARK: Pointers
@@ -586,6 +714,7 @@ export class Stage {
       hand,
       body,
       stick: { flicked: false },
+      felt: '',
     }
   }
 
@@ -619,13 +748,15 @@ export class Stage {
     const raycaster = new THREE.Raycaster()
     raycaster.ray.copy(ray)
     for (const panel of this.allPanels()) {
-      if (!isShown(panel.mesh)) continue
+      if (panel === this.panels.caption || !isShown(panel.mesh)) continue
       const hit = raycaster.intersectObject(panel.mesh, false)[0]
       if (!hit?.uv) continue
       if (!best || hit.distance < best.distance) {
         best = { kind: 'panel', panel, button: panel.buttonAt(hit.uv), distance: hit.distance, point: hit.point }
       }
     }
+    const light = this.choir?.pick(ray)
+    if (light && (!best || light.distance < best.distance)) best = { kind: 'light', ...light }
     // A folio holds the player's attention, as a sheet does on visionOS.
     if (this.session.sheet) return best
     const part = this.current?.pick(ray)
@@ -642,6 +773,7 @@ export class Stage {
         continue
       }
       this.aim(pointer)
+      this.tickFor(pointer)
       const hover = pointer.hover
       if (hover?.kind === 'panel' && hover.button?.enabled) hovered.set(hover.panel, hover.button.id)
       if (pointer.press?.kind === 'panel' && pointer.press.button) pressed.set(pointer.press.panel, pointer.press.button.id)
@@ -673,7 +805,7 @@ export class Stage {
   private cursor() {
     if (this.drag) return 'grabbing'
     const h = this.pointers.get('mouse')?.hover
-    const clickable = (h?.kind === 'panel' && h.button?.enabled) || (h?.kind === 'part' && this.tappable(h.part))
+    const clickable = (h?.kind === 'panel' && h.button?.enabled) || h?.kind === 'light' || (h?.kind === 'part' && this.tappable(h.part))
     if (clickable) return 'pointer'
     return this.look.dragging ? 'grabbing' : 'grab'
   }
@@ -696,6 +828,7 @@ export class Stage {
     if (hover?.kind === 'part' && hover.part === 'artifact' && this.current && !session.sheet && !session.busy) {
       this.drag = { pointer, distance: hover.distance, start: hover.point.clone() }
       this.carry(false)
+      this.feel(pointer, 0.45, 35)
       return
     }
     pointer.press = hover
@@ -713,13 +846,25 @@ export class Stage {
     const press = pointer.press
     pointer.press = null
     const hover = this.pick(pointer.ray)
+    if (!press && !hover) this.dabble(pointer)
     if (!press || !hover) return
     if (press.kind === 'panel' && hover.kind === 'panel' && press.panel === hover.panel) {
       const button = hover.button
       if (button && button.enabled && button.id === press.button?.id) button.action()
     } else if (press.kind === 'part' && hover.kind === 'part' && press.part === hover.part) {
       this.tap(hover.part)
+    } else if (press.kind === 'light' && hover.kind === 'light' && press.id === hover.id) {
+      this.greet(hover.id)
     }
+  }
+
+  // Selecting open water sends a ripple out from that spot.
+  private dabble(pointer: Pointer) {
+    if (this.session.sheet || this.session.busy || (pointer.id === 'mouse' && this.look.moved > 6)) return
+    const tide = this.current?.tide
+    const ray = pointer.ray.clone().applyMatrix4(this.anchor.matrixWorld.clone().invert())
+    const at = tide?.meet(ray)
+    if (at) tide!.hit(impact(at, 'fingertip', 0.7))
   }
 
   private tap(part: Part) {
@@ -765,7 +910,7 @@ export class Stage {
       if (released) this.cancelGrip()
       return
     }
-    room.carry(this.translation(), session.game, released, !this.stationary, (command) => {
+    room.carry(this.translation(), session.game, released, !this.stationary, performance.now() / 1000, (command) => {
       session.act(command)
       return session.game
     })
@@ -860,7 +1005,7 @@ export class Stage {
     this.look.moved += Math.abs(dx) + Math.abs(dy)
     if (this.look.moved > 6) {
       this.look.dragging = true
-      if (mouse.press?.kind === 'part') mouse.press = null
+      if (mouse.press?.kind === 'part' || mouse.press?.kind === 'light') mouse.press = null
       this.look.yaw += dx * 0.004
       this.look.pitch = Math.max(-1.3, Math.min(1.3, this.look.pitch + dy * 0.004))
     }

@@ -276,6 +276,24 @@ export class Tide {
     this.waves.push(new Wave([event.point[0], event.point[2]], event.energy))
   }
 
+  // A wave without its own sound, for a splash that something else is already voicing.
+  ripple(point: V, energy: number) {
+    if (this.atRest || !this.active) return
+    if (this.waves.length >= 7) this.waves.shift()
+    this.waves.push(new Wave([point[0], point[2]], energy))
+  }
+
+  // Where a ray meets the open water, clear of the desk.
+  meet(ray: THREE.Ray): V | null {
+    if (!this.active || Math.abs(ray.direction.y) < 0.02) return null
+    const t = (this.level - ray.origin.y) / ray.direction.y
+    if (t <= 0) return null
+    const p = ray.at(t, new THREE.Vector3())
+    const overDesk = this.level < 0 && Math.hypot(p.x, p.z + 1.56) < 1
+    if (overDesk || Math.hypot(p.x, p.z) > 5.6) return null
+    return [p.x, this.level, p.z]
+  }
+
   private redraw(inverted: boolean) {
     this.sheet.update(this.time, this.waves, inverted)
     this.caps.update(this.time, this.waves, inverted)

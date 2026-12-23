@@ -1,7 +1,7 @@
 // Ported from the Gallery in Game/World/Gallery.swift and the drag handling in Grasp.swift.
 import * as THREE from 'three'
-import { Archive, Chapter, Command, factor, usesWater } from '../engine/archive'
-import { Grip, Layout } from '../engine/handling'
+import { Archive, Chapter, Command, factor, Site, usesWater } from '../engine/archive'
+import { Grip, Layout, Toss } from '../engine/handling'
 import { add, FRONT, mul, RIGHT, sub, TAU, turn, UP, V } from '../engine/math'
 import { Part, receivesLightmap, travelsWithPlayer } from './blueprint'
 import { BuiltLayer, BuiltRoom } from './build'
@@ -36,6 +36,13 @@ export class Gallery {
   lightmapped = false
   grip: Grip | null = null
   suspended: V | null = null
+  toss: Toss | null = null
+  docking: Site | null = null // The mount that would accept the held object now.
+  onRing?: (at: V) => void
+  onRebound?: (at: V, speed: number) => void
+  private settle: ((c: Command) => Archive) | null = null
+  private tumble = new THREE.Vector3(0, 1, 0)
+  private gust = 0
   tide: Tide | null = null
   private elapsed = 0
   private drift = 0
@@ -179,12 +186,13 @@ export class Gallery {
       state.inverted !== old.inverted
     const travel = animated && changed
     if (state.site !== 'hand') this.suspended = null
+    if (this.toss && (state.site !== 'hand' || !animated)) this.endToss()
     if (this.suspended) this.suspended = Grip.restingPoint(this.suspended, state.measure)
     const model = this.parts.get('artifact')
     if (this.grip && model && state.site === 'hand') {
       const p = model.position.toArray() as V
       this.moveGrip(p, this.grip.target(p, state), state)
-    } else if (!this.grip && (travel || !animated)) {
+    } else if (!this.grip && !this.toss && (travel || !animated)) {
       this.place(this.suspended ?? Layout.position(state), factor(state.apparent), travel, 0.35)
     }
   }
@@ -223,10 +231,12 @@ export class Gallery {
   animate(dt: number) {
     const step = Math.min(0.05, dt)
     this.stepTween(step)
+    this.stepToss(step)
     this.elapsed += step
     const t = this.elapsed
     const direction = this.game.inverted ? -1 : 1
-    this.drift += step * direction
+    this.gust *= Math.exp(-1.4 * step)
+    this.drift += step * direction * (1 + 26 * this.gust)
     const part = (p: Part) => this.parts.get(p)
     const mist = part('mist')
     if (mist) {
@@ -251,7 +261,7 @@ export class Gallery {
     const papers = part('papers')
     if (papers) {
       papers.quaternion.copy(qturn(this.drift * 0.018))
-      papers.position.y = 0.14 * Math.sin(t * 0.41) + (this.game.inverted ? 0.48 : 0)
+      papers.position.y = 0.14 * Math.sin(t * 0.41) + (this.game.inverted ? 0.48 : 0) + 0.22 * this.gust
     }
     part('wreckage')?.quaternion.copy(qturn(-t * 0.004))
     part('outer')?.quaternion.copy(qturn(-0.46 + 0.36 * Math.sin(t * 0.23)).multiply(qturn(this.drift * 0.149, FRONT)))
@@ -303,9 +313,46 @@ export class Gallery {
     }
   }
 
+  // A ring sets the loose pages and the orrery moving.
+  stir() {
+    this.gust = 1
+  }
+
+  // MARK: Throwing
+
+  private stepToss(dt: number) {
+    const toss = this.toss
+    const model = this.parts.get('artifact')
+    if (!toss || !model) return
+    const struck = toss.step(dt)
+    model.position.set(...toss.position)
+    const size = factor(this.game.measure)
+    model.scale.setScalar(size + (model.scale.x - size) * Math.exp(-12 * dt))
+    // Tumbles with its speed and comes upright as it slows.
+    model.quaternion.setFromAxisAngle(this.tumble, Math.max(0, toss.speed - 0.1) * 1.9 * Math.min(1, toss.age / 0.2))
+    if (struck > 0.3) this.onRebound?.(toss.position, struck)
+    if (!toss.settling) return
+    const reach = new Grip(toss.position, 'hand')
+    reach.moved = true
+    const site = reach.target(toss.position, this.game)
+    const caught = site != null && this.game.clone().play({ kind: 'tap', site }).cue !== 'blocked'
+    if (!caught && !toss.done) return
+    const settle = this.settle
+    this.endToss()
+    if (caught && settle?.({ kind: 'tap', site }).site === site) return
+    this.suspended = Grip.restingPoint(toss.position, this.game.measure)
+    this.place(this.suspended, size, true, 0.5)
+  }
+
+  private endToss() {
+    this.toss = null
+    this.settle = null
+    this.parts.get('artifact')?.quaternion.identity()
+  }
+
   // MARK: Carrying (Grasp.swift)
 
-  carry(translation: V, state: Archive, released: boolean, animated: boolean, apply: (c: Command) => Archive) {
+  carry(translation: V, state: Archive, released: boolean, animated: boolean, now: number, apply: (c: Command) => Archive) {
     const model = this.parts.get('artifact')
     if (state.chapter !== this.game.chapter || state.chapter >= Chapter.table || state.sealed || !model) return
     let current = state
@@ -313,6 +360,7 @@ export class Gallery {
       if (released) return
       if (state.chapter === Chapter.confluence && state.primed) return
       this.tween = null
+      this.endToss()
       this.grip = new Grip(model.position.toArray() as V, state.site)
       if (state.site !== 'hand') current = apply({ kind: 'tap', site: state.site })
       this.suspended = null
@@ -325,10 +373,22 @@ export class Gallery {
     const position = held.position(translation)
     const destination = held.target(position, current)
     this.moveGrip(position, destination, current)
-    if (!released) return
+    if (!released) {
+      if (held.track(position, now)) this.onRing?.(position)
+      return
+    }
+    // A tap on something already in hand rings it.
+    if (!held.moved && held.source === 'hand') this.onRing?.(position)
+    const toss = animated && !destination && held.moved ? Toss.from(position, held.velocity(now)) : null
     if (destination) current = apply({ kind: 'tap', site: destination })
     const keep = destination == null && (held.moved || held.source === 'hand')
     this.releaseGrip(current, keep, animated)
+    if (!toss) return
+    this.tween = null
+    this.suspended = null
+    this.settle = apply
+    this.tumble.set(-toss.velocity[2], 0.4, -toss.velocity[0]).normalize()
+    this.toss = toss
   }
 
   moveGrip(p: V, site: ReturnType<Grip['target']>, state: Archive) {
@@ -345,9 +405,11 @@ export class Gallery {
     }
     this.enable('accept', false)
     this.enable('reject', false)
+    this.docking = null
     if (!site) return
     const preview = state.clone()
     const valid = preview.play({ kind: 'tap', site }).cue !== 'blocked'
+    if (valid) this.docking = site
     const guide = this.parts.get(valid ? 'accept' : 'reject')
     if (guide) {
       guide.position.set(...add(Layout.socket(site), mul(UP, 0.019)))
@@ -358,6 +420,7 @@ export class Gallery {
   releaseGrip(game: Archive, suspend: boolean, animated: boolean) {
     if (!this.grip) return
     this.grip = null
+    this.docking = null
     for (const p of ['clasp', 'accept', 'reject'] as Part[]) this.enable(p, false)
     const model = this.parts.get('artifact')
     if (suspend && game.site === 'hand' && model) {
