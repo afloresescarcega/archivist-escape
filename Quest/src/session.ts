@@ -1,6 +1,7 @@
 // Ported from the Session in Game/Session.swift. Progress saves in localStorage.
 import { Soundscape } from './audio'
 import { Archive, Chapter, Command, Cue, Measure } from './engine/archive'
+import { Beat, Choir, pitch } from './engine/choir'
 import { impact, Impact } from './engine/fluid'
 import { Layout, PassageClock } from './engine/handling'
 import { mul, V } from './engine/math'
@@ -10,6 +11,7 @@ export type Sheet =
   | { kind: 'manifest' | 'hint' | 'settings' | 'reset' | 'farewell' }
 
 const SAVE = 'lastIndex.passage.v1'
+const CHOIR = 'lastIndex.choir.v1'
 const AUDIO = 'lastIndex.audio'
 const STILL = 'lastIndex.still'
 
@@ -23,6 +25,8 @@ function storage(): Storage | null {
 
 export class Session {
   game = new Archive()
+  choir = new Choir()
+  private lastRing = 0
   started = false
   transferring = false
   crossing = false
@@ -53,6 +57,12 @@ export class Session {
     } catch {
       // A damaged save starts a new passage.
     }
+    try {
+      this.choir = Choir.fromJSON(JSON.parse(store?.getItem(CHOIR) ?? '[]'))
+    } catch {
+      // The residents can be met again.
+    }
+    this.choir.notice(this.game)
   }
 
   subscribe(listener: () => void) {
@@ -130,7 +140,13 @@ export class Session {
   }
 
   begin(newGame: boolean) {
-    if (newGame) this.game = new Archive()
+    if (newGame) {
+      // Whoever came all the way round with you is still here when you start again.
+      if (this.game.chapter !== Chapter.escaped) this.choir = new Choir()
+      this.game = new Archive()
+    }
+    this.choir.enter()
+    this.choir.notice(this.game)
     this.soundscape.sync(this.game)
     this.started = true
     this._sheet = null
@@ -154,8 +170,10 @@ export class Session {
   // Wipes the saved chamber and fragments, for Start over on the title page.
   reset() {
     this.game = new Archive()
+    this.choir = new Choir()
     this.started = false
     storage()?.removeItem(SAVE)
+    storage()?.removeItem(CHOIR)
     this.changed()
   }
 
@@ -172,6 +190,8 @@ export class Session {
     if (this.busy || this._sheet) return
     const response = this.game.play(command)
     this.soundscape.sync(this.game)
+    if (command.kind === 'cross' && response.cue === 'passage') this.choir.enter()
+    this.choir.notice(this.game)
     if (command.kind === 'cross' && response.cue === 'passage') {
       this.crossing = true
     } else if (response.cue === 'water') {
@@ -199,6 +219,53 @@ export class Session {
       )
     }
     this.changed()
+  }
+
+  // Greets a light. Returns true the first time, when the resident introduces themselves.
+  greet(id: number, at: V): boolean {
+    const first = this.choir.meet(id, this.game.chapter)
+    if (this.sound) this.soundscape.hum(pitch(id), at, first ? 1.3 : 1)
+    if (!first) return false
+    this.save()
+    this.changed()
+    return true
+  }
+
+  // Rings the held object. Returns the song the room answers with, or null if it's still ringing.
+  ring(at: V, place: (id: number) => V | null): Beat[] | null {
+    const now = performance.now()
+    if (this.busy || this._sheet || now - this.lastRing < 320) return null
+    this.lastRing = now
+    const { chapter, measure, inverted } = this.game
+    this.choir.notice(this.game, true)
+    if (this.sound) this.soundscape.strike([587.33, 293.66, 146.83][measure], at, [0.45, 0.6, 0.85][measure], inverted)
+    const beats = this.sing(this.choir.song(chapter, measure, inverted), place)
+    this.changed()
+    return beats
+  }
+
+  // Past the last room there's nothing to ring. The voices answer the roll call.
+  rollCall(place: (id: number) => V | null): Beat[] {
+    return this.sing(this.choir.song(this.game.chapter, Measure.trueSize, false), place)
+  }
+
+  private sing(beats: Beat[], place: (id: number) => V | null): Beat[] {
+    const notes = beats.flatMap(({ id, delay, octave }) => {
+      const at = place(id)
+      return at ? [{ frequency: pitch(id) * octave, at, delay }] : []
+    })
+    if (this.sound) this.soundscape.chorus(notes)
+    return beats
+  }
+
+  // A thrown object striking the edge of the fold.
+  rebound(at: V, speed: number) {
+    if (this.sound) this.soundscape.strike([880, 440, 220][this.game.measure], at, Math.min(0.4, 0.13 * speed), this.game.inverted)
+  }
+
+  // A resident nobody has met yet, humming so the player can find them by ear.
+  beacon(id: number, at: V) {
+    if (this.sound) this.soundscape.hum(pitch(id), at, 0.38)
   }
 
   travel(before: PassageClock, now: PassageClock) {
@@ -240,6 +307,7 @@ export class Session {
   private save() {
     try {
       storage()?.setItem(SAVE, JSON.stringify(this.game))
+      storage()?.setItem(CHOIR, JSON.stringify(this.choir))
     } catch {
       // Storage can be full or disabled. Play continues.
     }

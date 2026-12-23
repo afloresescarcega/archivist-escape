@@ -31,9 +31,21 @@ To play without a computer, run `npm run build` and upload `dist/` to any HTTPS 
 
 The **−** and **+** buttons on the console also change scale. The water rooms read each index fingertip when you use hand tracking, so you can stir the surface as on visionOS. To leave, choose **Pause → Return to title** or press the Meta button.
 
+## Play with it
+
+These interactions exist only in this version so far.
+
+- **Throw and catch.** Let go of an object mid-swing. It tumbles, rebounds where the fold begins and settles, and a mount that would accept it will catch it. Grab it again in flight if you're quick.
+- **Ring it.** Shake what you're holding, or tap it. Scale sets the pitch. When gravity is reversed, the sound arrives before the strike.
+- **Meet the residents.** Twenty-four people linger as small lights, six to a room. Point at one to call it closer, then select or touch it. Some are out from the start. Others wait for a scale, high water, reversed gravity or a ring. They hum so you can find them by ear, and **Clue** hints at whoever is missing.
+- **Conduct them.** Ring an object and the residents you've met sing back in the order you met them. Scale changes their octave and tempo. Reversed gravity runs the song backwards. A full room ends on a chord.
+- **Stir the water.** Select open water to send out a ripple. Controllers now disturb the surface as fingertips do.
+
+Controllers tick when you find something to use, and pulse when you lift, ring or greet. The carry crystal keeps the tally of voices, and everyone you met is there at the end. They stay with you if you finish and begin again. **Start over** clears them. With **Reduce motion** on, objects don't fly and lights hold still, but ringing and singing still work.
+
 ## On a computer
 
-Open the page in a desktop browser without WebXR, then choose **Begin passage**. Drag to look around and click to use controls. Drag an object to carry it and scroll to resize it. Press Esc to pause.
+Open the page in a desktop browser without WebXR, then choose **Begin passage**. Drag to look around and click to use controls. Drag an object to carry it, scroll to resize it, let go mid-swing to throw it and click it in hand to ring it. Press Esc to pause.
 
 During development, add `?emulate` to the address to run an emulated Quest 3 with Meta's [Immersive Web Emulation Runtime](https://github.com/meta-quest/immersive-web-emulation-runtime). This exercises the headset code path, including controllers and hand input, in a desktop browser. It is only included in development builds.
 

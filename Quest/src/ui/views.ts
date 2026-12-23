@@ -12,6 +12,7 @@ import {
   usesGravity,
   usesWater,
 } from '../engine/archive'
+import { RESIDENTS, residentsOf } from '../engine/choir'
 import { Session } from '../session'
 import { COLORS, drawIcon, Icon, Painter } from './panel'
 
@@ -314,6 +315,9 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
           at(() => {
             p.diamond(pad + 9, top + 12, 18, saved, saved ? COLORS.tide : COLORS.gold)
             p.inscription(chapterInfo.archive(room), pad + 40, top + 10, 16)
+            const heard = session.choir.count(room)
+            const voices = `${heard} / ${residentsOf(room).length} voices`
+            p.text(voices, W - pad, top + 10, { size: 16, color: COLORS.gold, align: 'right', alpha: heard > 0 ? 1 : 0.5 })
             p.paragraph(lines, pad + 40, top + 24, { size: 21, family: 'serif', leading: 29, alpha: saved ? 1 : 0.6 })
           })
           y += 24 + lines.length * 29 + 18
@@ -323,8 +327,9 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
         header('Operator assistance', chapterInfo.title(game.chapter))
         prose(game.hint)
         divider()
+        if (isRoom(game.chapter)) text(session.choir.whisper(game), 20, COLORS.gold, 500)
         text(
-          'Hold the trigger or pinch to carry. Release at a green rim to place. Flick the thumbstick, use two hands or the dial to change scale.',
+          'Hold the trigger or pinch to carry. Release at a green rim to place. Flick the thumbstick, use two hands or the dial to change scale. Let go mid-swing to throw. Shake or tap a held object to ring it.',
           20,
           COLORS.tide,
         )
@@ -380,7 +385,9 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
       case 'farewell':
         header('Passage complete   /   04 of 04', 'The last index', false)
         prose(
-          'The city fits in your hand. A kettle coming to the boil. A wheel skipping a tooth. A thousand people holding the same note.\n\nYou send the usual roll call. This time, you leave the line open.',
+          `The city fits in your hand. A kettle coming to the boil. A wheel skipping a tooth. A thousand people holding the same note.\n\nYou send the usual roll call. This time, you leave the line open.${
+            session.choir.answer && `\n\n${session.choir.answer}`
+          }`,
         )
         row([
           { title: 'Read fragments', icon: 'book', action: () => session.showLog(session.latest) },
@@ -394,6 +401,24 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
   p.enamel(1, 1, W - 2, measured.height - 2)
   for (const op of pass(true).ops) op()
   return measured.height
+}
+
+// MARK: Residents
+
+export const CAPTION_WIDTH = 470
+
+export function drawCaption(p: Painter, session: Session, id: number): number {
+  const who = RESIDENTS[id]
+  const pad = 26
+  const lines = p.wrap(`“${who.line}”`, CAPTION_WIDTH - pad * 2, 23, 'serif')
+  const H = pad + 32 + 26 + lines.length * 31 + pad - 6
+  p.enamel(1, 1, CAPTION_WIDTH - 2, H - 2, 26)
+  p.text(who.name, pad, pad + 13, { size: 25, family: 'serif', weight: 500, color: COLORS.gold })
+  const tally = `${session.choir.count(who.chapter)} / ${residentsOf(who.chapter).length}`
+  p.text(tally, CAPTION_WIDTH - pad, pad + 13, { size: 16, color: COLORS.gold, align: 'right', alpha: 0.8 })
+  p.text(who.trade, pad, pad + 40, { size: 17, weight: 500, color: COLORS.tide })
+  p.paragraph(lines, pad, pad + 58, { size: 23, family: 'serif', leading: 31 })
+  return H
 }
 
 // MARK: Status

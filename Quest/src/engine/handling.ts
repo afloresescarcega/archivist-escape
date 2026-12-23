@@ -1,6 +1,6 @@
 // Ported from Game/Engine/Handling.swift and the Layout constants in Game/World.
 import { Archive, Chapter, factor, isRoom, Measure, Site } from './archive'
-import { add, clampV, dial, distanceSq, FRONT, lengthSq, mul, turn, UP, V } from './math'
+import { add, clampV, dial, distanceSq, dot, FRONT, length, lengthSq, mul, sub, turn, UP, V } from './math'
 
 export const Layout = {
   socket(site: Site): V {
@@ -42,17 +42,94 @@ export const Layout = {
   },
 }
 
+// How far the chamber lets an object travel, held or thrown.
+export const REACH: { low: V; high: V } = { low: [-1.65, -0.94, -2.55], high: [1.65, 1.08, -0.39] }
+
+// A thrown object coasts on the archive's thin gravity and rebounds where the fold begins.
+export class Toss {
+  static readonly threshold = 0.85
+  static readonly limit = 3.4
+  age = 0
+  private constructor(
+    public position: V,
+    public velocity: V,
+  ) {}
+
+  static from(position: V, velocity: V): Toss | null {
+    const speed = length(velocity)
+    if (!(speed > Toss.threshold)) return null
+    return new Toss(position, mul(velocity, Math.min(1, Toss.limit / speed)))
+  }
+
+  get speed() {
+    return length(this.velocity)
+  }
+
+  // Slow enough to be caught by a mount.
+  get settling() {
+    return this.speed < 0.4
+  }
+
+  get done() {
+    return this.speed < 0.1
+  }
+
+  // Returns the rebound speed when the object meets the fold, or 0.
+  step(dt: number): number {
+    this.age += dt
+    this.velocity = mul(this.velocity, Math.exp(-1.9 * dt))
+    const next = add(this.position, mul(this.velocity, dt))
+    this.position = clampV(next, REACH.low, REACH.high)
+    let struck = 0
+    this.velocity = this.velocity.map((v, i) => {
+      if (this.position[i] === next[i]) return v
+      struck = Math.max(struck, Math.abs(v))
+      return -0.78 * v
+    }) as V
+    return struck
+  }
+}
+
 // A pinch owns the object's pose. The archive only changes at pickup, scale steps and release.
 export class Grip {
   moved = false
+  private trail: { p: V; t: number }[] = []
+  private turns: number[] = []
+  private stroke: V | null = null
   constructor(
     readonly origin: V,
     readonly source: Site,
   ) {}
 
+  // Follows the hand. Returns true when quick back-and-forth strokes add up to a shake.
+  track(p: V, t: number): boolean {
+    const last = this.trail[this.trail.length - 1]
+    if (last && t - last.t < 0.004) return false
+    this.trail.push({ p, t })
+    while (this.trail.length > 2 && t - this.trail[0].t > 0.11) this.trail.shift()
+    const v = this.velocity(t)
+    if (length(v) < 0.65) return false
+    const turned = this.stroke != null && dot(this.stroke, v) < 0
+    this.stroke = v
+    if (!turned) return false
+    this.turns = this.turns.filter((at) => t - at < 0.9)
+    this.turns.push(t)
+    if (this.turns.length < 3) return false
+    this.turns = []
+    return true
+  }
+
+  // Meters per second over the last tenth of a second. A hand that has stopped reads as still.
+  velocity(t: number): V {
+    const first = this.trail[0]
+    const last = this.trail[this.trail.length - 1]
+    if (!first || last.t - first.t < 0.012 || t - last.t > 0.08) return [0, 0, 0]
+    return mul(sub(last.p, first.p), 1 / (last.t - first.t))
+  }
+
   position(translation: V): V {
     if (lengthSq(translation) > 0.035 * 0.035) this.moved = true
-    return clampV(add(this.origin, translation), [-1.65, -0.94, -2.55], [1.65, 1.08, -0.39])
+    return clampV(add(this.origin, translation), REACH.low, REACH.high)
   }
 
   // A remote pinch traces a viewing ray. Allow depth error so a seated player

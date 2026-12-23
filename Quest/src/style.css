@@ -302,6 +302,7 @@ svg .fill {
 
 .flat-hud {
   position: fixed;
+  z-index: 1;
   left: 50%;
   bottom: 14px;
   transform: translateX(-50%);

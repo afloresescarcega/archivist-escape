@@ -83,6 +83,7 @@ export class Soundscape {
   private inverted = false
   private loading: Promise<void> | null = null
   anchor: THREE.Object3D | null = null
+  private song: GainNode | null = null
 
   constructor() {
     this.context = new AudioContext({ latencyHint: 'interactive' })
@@ -125,6 +126,7 @@ export class Soundscape {
     if (enabled) this.resume()
     if (!enabled) {
       for (const e of [...this.cues.values(), ...this.voices]) e.stop()
+      this.hush()
     }
     this.updateMusic()
     this.updateBed()
@@ -192,6 +194,106 @@ export class Soundscape {
     slip.local = [-1.42 * Math.sin(angle), 0.33 * Math.cos(angle * 2), -1.51 * Math.cos(angle)]
     const gate = now.rise(0.63, 1.84)
     this.cues.get('unfold')!.local = add(mul(Layout.arch, 0.61 - gate), mul(UP, 1.18 * Math.sin(gate * Math.PI)))
+  }
+
+  // MARK: Bells and voices, synthesized so they can take any pitch
+
+  // A struck bell. Upside down, the sound arrives before the strike.
+  strike(frequency: number, at: V, level: number, reversed = false) {
+    if (!this.enabled) return
+    const t = this.context.currentTime + 0.01
+    const out = this.placed(at, this.master)
+    const partials = [
+      [1, 0.5, 2.6],
+      [2.008, 0.2, 1.7],
+      [3.24, 0.11, 0.9],
+      [5.41, 0.05, 0.4],
+    ]
+    for (const [ratio, gain, decay] of partials) {
+      const peak = gain * level
+      const envelope = new GainNode(this.context, { gain: 0 })
+      if (reversed) {
+        envelope.gain.setValueAtTime(0.0001, t)
+        envelope.gain.exponentialRampToValueAtTime(peak, t + 0.7)
+        envelope.gain.linearRampToValueAtTime(0, t + 0.78)
+      } else {
+        envelope.gain.setValueAtTime(0, t)
+        envelope.gain.linearRampToValueAtTime(peak, t + 0.006)
+        envelope.gain.exponentialRampToValueAtTime(0.0001, t + decay)
+      }
+      this.oscillate('sine', frequency * ratio, t, t + (reversed ? 0.8 : decay), envelope)
+      envelope.connect(out)
+    }
+    this.release(out, 3)
+  }
+
+  // One resident humming: two reeds a hair apart, softened, with a slow vibrato.
+  hum(frequency: number, at: V, level = 1, delay = 0, destination: AudioNode = this.master) {
+    if (!this.enabled) return
+    const t = this.context.currentTime + 0.01 + delay
+    const end = t + 1.7
+    const out = this.placed(at, destination)
+    const throat = new BiquadFilterNode(this.context, { type: 'lowpass', frequency: Math.min(2400, frequency * 2.6), Q: 1.4 })
+    const envelope = new GainNode(this.context, { gain: 0 })
+    envelope.gain.setValueAtTime(0, t)
+    envelope.gain.linearRampToValueAtTime(0.17 * level, t + 0.09)
+    envelope.gain.setTargetAtTime(0, t + 0.45, 0.28)
+    const vibrato = new GainNode(this.context, { gain: 7 })
+    this.oscillate('sine', 5.2, t, end, vibrato)
+    for (const [detune, type] of [
+      [-5, 'triangle'],
+      [6, 'sawtooth'],
+    ] as const) {
+      const reed = this.oscillate(type, frequency, t, end, throat, detune)
+      vibrato.connect(reed.detune)
+    }
+    throat.connect(envelope).connect(out)
+    this.release(out, delay + 2)
+  }
+
+  // Starts a new song, letting any earlier one fall away.
+  chorus(notes: { frequency: number; at: V; delay: number }[]) {
+    this.hush()
+    if (!this.enabled || notes.length === 0) return
+    const song = new GainNode(this.context, { gain: 0.85 })
+    song.connect(this.master)
+    this.song = song
+    for (const note of notes) this.hum(note.frequency, note.at, 1, note.delay, song)
+  }
+
+  private hush() {
+    const song = this.song
+    if (!song) return
+    this.song = null
+    song.gain.setTargetAtTime(0, this.context.currentTime, 0.06)
+    setTimeout(() => song.disconnect(), 500)
+  }
+
+  private placed(at: V, destination: AudioNode): PannerNode {
+    const p = this.world(at)
+    const panner = new PannerNode(this.context, {
+      panningModel: 'HRTF',
+      distanceModel: 'inverse',
+      refDistance: 1,
+      rolloffFactor: 0.6,
+      positionX: p.x,
+      positionY: p.y,
+      positionZ: p.z,
+    })
+    panner.connect(destination)
+    return panner
+  }
+
+  private oscillate(type: OscillatorType, frequency: number, start: number, end: number, to: AudioNode, detune = 0) {
+    const source = new OscillatorNode(this.context, { type, frequency, detune })
+    source.connect(to)
+    source.start(start)
+    source.stop(end)
+    return source
+  }
+
+  private release(node: AudioNode, seconds: number) {
+    setTimeout(() => node.disconnect(), seconds * 1000 + 200)
   }
 
   // MARK: Water
