@@ -28,7 +28,7 @@ const ROLL: Record<number, Entry[]> = {
     ['Little Finn', 'Aged six', 'rung', [-0.7, 0.05, 1.6], 'Do it again! Do the ringing again!'],
   ],
   [Chapter.cistern]: [
-    ['Kesh Sol', 'Intake crew', 'always', [-0.72, 0.36, -1.85], 'The wheel skips a tooth when I’m on it. My sister says she can always tell.'],
+    ['Kesh Sol', 'Intake crew', 'always', [-0.72, 0.68, -1.85], 'The wheel skips a tooth when I’m on it. My sister says she can always tell.'],
     ['Ruth Amadi', 'Swimming teacher', 'flooded', [1.7, -0.12, -1.1], 'There it is. Float first. Everything else comes after.'],
     ['Ivo Tarn', 'Eel seller', 'flooded', [-1.75, -0.12, -0.5], 'Finally, some water. I was starting to look foolish.'],
     ['Pia Lund', 'Tuba, second chair', 'large', [1.45, 0.8, -1.75], 'Now that’s a low note. I felt that in a coat I don’t have.'],
@@ -36,7 +36,7 @@ const ROLL: Record<number, Entry[]> = {
     ['Vesna Crowe', 'Bell founder', 'rung', [0.9, 0.12, 1.55], 'That’s one of mine. I left a thumbprint inside the rim.'],
   ],
   [Chapter.meridian]: [
-    ['Halima Noor', 'Switchboard', 'always', [0.7, 0.42, -1.8], 'Hold the line, please. I’ve been saying that for eleven days.'],
+    ['Halima Noor', 'Switchboard', 'always', [0.7, 0.85, -1.8], 'Hold the line, please. I’ve been saying that for eleven days.'],
     ['Jonah Vale', 'Roofer', 'upright', [-1.75, -0.05, -1.0], 'Down is down again. You don’t know how long I’ve been holding this gutter.'],
     ['Edda Finch', 'Trapeze', 'inverted', [1.55, 0.95, -1.1], 'Up here, falling is just a slow way of leaving.'],
     ['Corin Ash', 'Watch repair', 'small', [-1.35, 0.7, -1.75], 'Small enough for my bench. Mind the spring, it bites.'],
@@ -44,7 +44,7 @@ const ROLL: Record<number, Entry[]> = {
     ['Ida Brandt', 'Choir desk', 'rung', [-1.1, 0.15, 1.6], 'Any note will do, I said. That was a very good one.'],
   ],
   [Chapter.confluence]: [
-    ['Bram Ostrander', 'Ferry pilot', 'always', [-0.72, 0.4, -1.8], 'She’ll fit in your palm now. She still pulls to the left.'],
+    ['Bram Ostrander', 'Ferry pilot', 'always', [-0.72, 0.95, -1.8], 'She’ll fit in your palm now. She still pulls to the left.'],
     ['Lucia Venn', 'Kettle owner', 'flooded', [1.75, -0.1, -1.0], 'I saw the water rise and I thought: tea.'],
     ['Nour Haddad', 'Kite maker', 'inverted', [-1.55, 0.9, -1.15], 'No string! Look, no string at all!'],
     ['Gus Pereira', 'Lighthouse', 'storm', [1.3, 0.85, -1.8], 'Sea on the ceiling. I knew it. I wrote that in the log in spring.'],
@@ -86,7 +86,7 @@ export function coaxed(kind: Coax, game: Archive): boolean {
 }
 
 const WHISPERS: Record<Coax, string> = {
-  always: 'Someone is already here. Look behind you.',
+  always: 'Someone is already here.',
   small: 'Someone is waiting for a smaller thing in your hand.',
   large: 'Someone is waiting for a larger thing in your hand.',
   flooded: 'Someone is waiting for high water.',
@@ -94,6 +94,14 @@ const WHISPERS: Record<Coax, string> = {
   inverted: 'Someone is waiting for the ceiling.',
   storm: 'Someone is waiting for the sea to hang overhead.',
   rung: 'Someone would come if you rang. Tap or shake what you’re holding.',
+}
+
+// Where a resident waits, for someone facing the table.
+export function whereabouts(r: Resident): string {
+  const angle = (Math.atan2(r.home[0], -r.home[2]) * 180) / Math.PI
+  const side = angle < 0 ? 'left' : 'right'
+  if (Math.abs(angle) < 30) return `ahead, to the ${side}`
+  return Math.abs(angle) < 115 ? `to your ${side}` : `behind you, to the ${side}`
 }
 
 export interface Beat {
@@ -135,10 +143,11 @@ export class Choir {
     this.out.clear()
   }
 
-  // Residents who have shown themselves stay until the player leaves the room.
+  // Residents who have shown themselves stay until the player leaves the room. Once life
+  // support is on, everyone comes out, so nobody can be missed for good.
   notice(game: Archive, rung = false) {
     for (const r of residentsOf(game.chapter)) {
-      if (coaxed(r.coax, game) || (rung && r.coax === 'rung')) this.out.add(r.id)
+      if (game.solved || game.sealed || coaxed(r.coax, game) || (rung && r.coax === 'rung')) this.out.add(r.id)
     }
   }
 
@@ -175,8 +184,19 @@ export class Choir {
     if (!isRoom(game.chapter)) return ''
     const missing = residentsOf(game.chapter).filter((r) => !this.knows(r.id))
     if (missing.length === 0) return 'Everyone here has been heard. Ring, and they’ll sing.'
-    if (missing.some((r) => this.out.has(r.id))) return WHISPERS.always
+    const waiting = missing.find((r) => this.out.has(r.id))
+    if (waiting) return `${WHISPERS.always} Face the table, then look ${whereabouts(waiting)}.`
     return WHISPERS[missing[0].coax]
+  }
+
+  // The plaque's running count. Once everyone is out, it also says where to look.
+  tally(game: Archive): string {
+    if (!isRoom(game.chapter)) return ''
+    const everyone = residentsOf(game.chapter)
+    const missing = everyone.filter((r) => !this.knows(r.id))
+    const count = `${everyone.length - missing.length} / ${everyone.length} voices`
+    if (missing.length === 0 || !(game.solved || game.sealed)) return count
+    return `${count}. Look ${whereabouts(missing[0])}.`
   }
 
   get answer(): string {

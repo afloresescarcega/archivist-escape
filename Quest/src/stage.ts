@@ -912,7 +912,7 @@ export class Stage {
         best = { kind: 'panel', panel, button: panel.buttonAt(hit.uv), distance: hit.distance, point: hit.point }
       }
     }
-    const light = this.choir?.pick(ray)
+    const light = this.choir?.pick(ray, this.gazes)
     if (light && (!best || light.distance < best.distance)) best = { kind: 'light', ...light }
     // A folio holds the player's attention, as a sheet does on visionOS.
     if (this.session.sheet) return best
@@ -1332,6 +1332,11 @@ export class Stage {
     }
     const press = pointer.press
     pointer.press = null
+    // The ray of a gaze pinch drifts with the hand, so the light it began on is the one it meant.
+    if (press?.kind === 'light' && pointer.source?.targetRayMode === 'transient-pointer') {
+      this.greet(press.id)
+      return
+    }
     const hover = this.pick(pointer.ray)
     if (!press && !hover) this.dabble(pointer)
     if (!press || !hover) return

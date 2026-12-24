@@ -59,7 +59,7 @@ This version has harder rooms than the visionOS game. The rules are in [src/engi
 These interactions exist only in this version so far.
 
 - **Throw and catch.** Let go of an object mid-swing. It tumbles, rebounds where the fold begins and settles, and a mount that would accept it will catch it. Grab it again in flight if you're quick.
-- **Meet the residents.** Twenty-four people linger as small lights, six to a room. Point at one to call it closer, then select or touch it. Some are out from the start. Others wait for a scale, high water, reversed gravity or a ring. They hum so you can find them by ear, and a third whisper at your ear hints at whoever is missing.
+- **Meet the residents.** Twenty-four people linger as small lights, six to a room. Point at one to call it closer, then select or touch it. Some are out from the start. Others wait for a scale, high water, reversed gravity or a ring. They hum so you can find them by ear, and a third whisper at your ear hints at whoever is missing. Once a room's life support is on, everyone still hiding comes out, and the plaque on the table says where to look.
 - **Conduct them.** Ring an object and the residents you've met sing back in the order you met them. Scale changes their octave and tempo. Reversed gravity runs the song backwards. A full room ends on a chord.
 - **Look outside.** Each room's windows show something the game never explains. Hold the reading glass steady on it for a second and Archivist 07 logs what's there. Carry an object in your other hand and watch what the light across the water does. The fourth whisper at your ear says where to look.
 - **Stir the water.** Select open water to send out a ripple. Controllers disturb the surface as fingertips do.
