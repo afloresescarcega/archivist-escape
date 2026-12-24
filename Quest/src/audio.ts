@@ -5,6 +5,7 @@ import { Archive, Cue, CUES } from './engine/archive'
 import { Impact, WATER_VOICES, WaterVoice } from './engine/fluid'
 import { Layout, PassageClock } from './engine/handling'
 import { add, mul, TAU, UP, V } from './engine/math'
+import { Music } from './music'
 import { asset } from './world/palette'
 
 const db = (gain: number) => Math.pow(10, gain / 20)
@@ -76,8 +77,7 @@ export class Soundscape {
   private readonly voices: Emitter[] = []
   private readonly pools: Emitter[] = []
   private cursor = 0
-  private music: AudioBufferSourceNode | null = null
-  private readonly musicGain: GainNode
+  readonly music: Music
   private enabled = false
   private flooded = false
   private inverted = false
@@ -89,8 +89,7 @@ export class Soundscape {
     this.context = new AudioContext({ latencyHint: 'interactive' })
     this.master = new GainNode(this.context, { gain: 1 })
     this.master.connect(this.context.destination)
-    this.musicGain = new GainNode(this.context, { gain: 0.65 })
-    this.musicGain.connect(this.master)
+    this.music = new Music(this.context, this.master)
     for (const cue of CUES) this.cues.set(cue, new Emitter(this.context, this.master))
     this.voices = Array.from({ length: 6 }, () => new Emitter(this.context, this.master, -3))
     this.pools = [new Emitter(this.context, this.master, -3), new Emitter(this.context, this.master, -3)]
@@ -99,7 +98,7 @@ export class Soundscape {
   // Loads every sample once. Missing files are skipped, as on visionOS.
   load(): Promise<void> {
     this.loading ??= (async () => {
-      const names = [...CUES, ...WATER_VOICES, 'Drift']
+      const names = [...CUES, ...WATER_VOICES]
       await Promise.all(
         names.map(async (name) => {
           try {
@@ -111,7 +110,6 @@ export class Soundscape {
           }
         }),
       )
-      this.updateMusic()
       this.updateBed()
     })()
     return this.loading
@@ -128,20 +126,8 @@ export class Soundscape {
       for (const e of [...this.cues.values(), ...this.voices]) e.stop()
       this.hush()
     }
-    this.updateMusic()
+    this.music.setPlaying(enabled)
     this.updateBed()
-  }
-
-  private updateMusic() {
-    const drift = this.buffers.get('Drift')
-    if (this.enabled && drift && !this.music) {
-      this.music = new AudioBufferSourceNode(this.context, { buffer: drift, loop: true })
-      this.music.connect(this.musicGain)
-      this.music.start()
-    } else if (!this.enabled && this.music) {
-      this.music.stop()
-      this.music = null
-    }
   }
 
   private world(local: V): THREE.Vector3 {
