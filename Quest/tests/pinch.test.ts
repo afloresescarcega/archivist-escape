@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { Archive, Chapter, Measure, tap } from '../src/engine/archive'
+import { Grip, Layout } from '../src/engine/handling'
 
 vi.stubGlobal('document', { createElement: () => ({ getContext: () => null, style: {} }), addEventListener() {} })
 vi.stubGlobal('window', { addEventListener() {} })
@@ -63,4 +64,43 @@ test('two pinching hands resize even if the browser reports one pinch', () => {
   hands(0.4, 0.08)
   stage.continueDrag()
   expect(stage.magnify).toBeNull()
+})
+
+test('a gaze pinch that disappears lets go where it is', () => {
+  const pinch = stage.pointerFor(source('transient-pointer'))
+  stage.selectStart(pinch)
+  stage.carry.mockClear()
+  stage.removePointer(pinch.id)
+  expect(stage.carry).toHaveBeenCalledExactlyOnceWith(true)
+  expect(stage.drag).toBeNull()
+})
+
+test('the crystal is delivered when its gaze pinch disappears', () => {
+  const pinch = stage.pointerFor(source('transient-pointer'))
+  pinch.down = true
+  const hold = { pointer: pinch, kind: 'crystal', distance: 1, home: true }
+  stage.hold = hold
+  stage.releaseHold = vi.fn(() => (stage.hold = null))
+  stage.removePointer(pinch.id)
+  expect(stage.releaseHold).toHaveBeenCalledWith(hold)
+})
+
+test('a controller that loses tracking still cancels', () => {
+  const controller = stage.pointerFor(source('tracked-pointer', false, 'right'))
+  stage.selectStart(controller)
+  stage.carry.mockClear()
+  stage.removePointer(controller.id)
+  expect(stage.carry).not.toHaveBeenCalled()
+  expect(stage.current.releaseGrip).toHaveBeenCalledWith(game, false, expect.anything())
+})
+
+test('a prism held over the open needle eye docks on release', () => {
+  game.tuned = true
+  game.measure = Measure.small
+  const grip = new Grip(Layout.socket('hand'), 'hand')
+  const to = Layout.socket('receiver')
+  const over = grip.position(to.map((v, i) => v * 0.8 - Layout.socket('hand')[i] + (i === 1 ? 0.08 : 0)) as any)
+  expect(grip.target(over, game)).toBe('receiver')
+  game.play(tap('receiver'))
+  expect(game.solved).toBe(true)
 })

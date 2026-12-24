@@ -240,7 +240,11 @@ export class Stage {
         this.readSource(e.frame, e.inputSource, pointer)
         this.selectStart(pointer)
       })
-      session.addEventListener('selectend', (e) => this.selectEnd(this.pointerFor(e.inputSource)))
+      session.addEventListener('selectend', (e) => {
+        // A pinch may end under a source object never seen before. Its removal then lets go instead.
+        const pointer = this.pointers.get(this.keyFor(e.inputSource))
+        if (pointer?.down) this.selectEnd(pointer)
+      })
       session.addEventListener('inputsourceschange', (e) => {
         for (const source of e.removed) this.removePointer(this.keyFor(source))
       })
@@ -885,6 +889,8 @@ export class Stage {
   private removePointer(key: string) {
     const p = this.pointers.get(key)
     if (!p) return
+    // A gaze pinch exists only while the fingers are closed, so losing one means letting go.
+    if (this.mode && p.down && p.source?.targetRayMode === 'transient-pointer') this.selectEnd(p)
     if (this.drag?.pointer === p) this.endDrag(true)
     if (this.magnify?.pointer === p) this.magnify = null
     if (this.hold?.pointer === p) this.dropHold()
