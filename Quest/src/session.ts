@@ -5,7 +5,8 @@ import { Beat, Choir, pitch } from './engine/choir'
 import { Valve } from './engine/hands'
 import { impact, Impact } from './engine/fluid'
 import { Layout, PassageClock } from './engine/handling'
-import { mul, V } from './engine/math'
+import { length, mul, V } from './engine/math'
+import { Sighting, TWINS, Vigil } from './engine/vigil'
 
 export type Sheet =
   | { kind: 'record'; index: number }
@@ -13,6 +14,7 @@ export type Sheet =
 
 const SAVE = 'lastIndex.passage.v1'
 const CHOIR = 'lastIndex.choir.v1'
+const VIGIL = 'lastIndex.vigil.v1'
 const AUDIO = 'lastIndex.audio'
 const STILL = 'lastIndex.still'
 
@@ -27,6 +29,7 @@ function storage(): Storage | null {
 export class Session {
   game = new Archive()
   choir = new Choir()
+  vigil = new Vigil()
   valve = new Valve()
   private page = 0
   private lastRing = 0
@@ -69,6 +72,11 @@ export class Session {
       // The residents can be met again.
     }
     this.choir.notice(this.game)
+    try {
+      this.vigil = Vigil.fromJSON(JSON.parse(store?.getItem(VIGIL) ?? '[]'))
+    } catch {
+      // The windows are still there to look out of.
+    }
   }
 
   subscribe(listener: () => void) {
@@ -156,7 +164,10 @@ export class Session {
   begin(newGame: boolean) {
     if (newGame) {
       // Whoever came all the way round with you is still here when you start again.
-      if (this.game.chapter !== Chapter.escaped) this.choir = new Choir()
+      if (this.game.chapter !== Chapter.escaped) {
+        this.choir = new Choir()
+        this.vigil = new Vigil()
+      }
       this.game = new Archive()
     }
     this.choir.enter()
@@ -187,9 +198,11 @@ export class Session {
   reset() {
     this.game = new Archive()
     this.choir = new Choir()
+    this.vigil = new Vigil()
     this.started = false
     storage()?.removeItem(SAVE)
     storage()?.removeItem(CHOIR)
+    storage()?.removeItem(VIGIL)
     this.changed()
   }
 
@@ -272,8 +285,39 @@ export class Session {
     const key = this.game.key()
     this.asked = { key, depth: key === this.asked.key ? this.asked.depth + 1 : 0 }
     const { depth } = this.asked
-    const whisper = this.choir.whisper(this.game)
-    return whisper && depth % 3 === 2 ? whisper : murmur(this.game, depth % 3)
+    const turn = depth % 4
+    if (turn === 2) return this.choir.whisper(this.game) || murmur(this.game, turn)
+    if (turn === 3) return this.vigil.whisper(this.game.chapter) || murmur(this.game, turn)
+    return murmur(this.game, turn)
+  }
+
+  // Studies whatever the reading glass is centered on. Returns it when it goes in the log.
+  study(eye: V, direction: V, dt: number): Sighting | null {
+    const known = this.vigil.seen.length
+    const sight = this.vigil.study(this.game.chapter, eye, direction, dt)
+    if (!sight) return null
+    if (this.vigil.seen.length > known) {
+      this.save()
+      if (this.sound) this.soundscape.strike(880, mul(direction, 1.2), 0.22)
+    }
+    this.changed()
+    return sight
+  }
+
+  // The other archive rings back, an octave down, from across the water.
+  private answer(frequency: number) {
+    const twin = TWINS[this.game.chapter]
+    if (!twin?.lit || !this.sound) return
+    this.soundscape.strike(frequency / 2, mul(twin.at, 5 / length(twin.at)), 0.3, this.game.inverted, twin.delay + 0.35)
+  }
+
+  gull(at: V, level: number) {
+    if (this.sound) this.soundscape.gull(at, level)
+  }
+
+  // Closes the story once the player has had time to look around.
+  farewell() {
+    if (this.game.chapter === Chapter.escaped && !this.busy) this.sheet = { kind: 'farewell' }
   }
 
   // One tooth of a wheel or one tick of a spring. Higher and sharper as `strain` nears 1.
@@ -308,7 +352,9 @@ export class Session {
     if (response.text) this.announce(response.text)
     if (heldOut && this.game.tuned && this.sound) this.soundscape.play('socket', Layout.socket('receiver'))
     if (heldOut && (this.game.tuned || this.game.rung.length !== heard)) this.save()
-    if (this.sound) this.soundscape.strike([587.33, 293.66, 146.83][measure], at, [0.45, 0.6, 0.85][measure], inverted)
+    const note = [587.33, 293.66, 146.83][measure]
+    if (this.sound) this.soundscape.strike(note, at, [0.45, 0.6, 0.85][measure], inverted)
+    this.answer(note)
     const beats = this.sing(this.choir.song(chapter, measure, inverted), place)
     this.changed()
     return beats
@@ -344,7 +390,6 @@ export class Session {
 
   arrive() {
     this.crossing = false
-    if (this.game.chapter === Chapter.escaped) this._sheet = { kind: 'farewell' }
     this.changed()
   }
 
@@ -378,6 +423,7 @@ export class Session {
     try {
       storage()?.setItem(SAVE, JSON.stringify(this.game))
       storage()?.setItem(CHOIR, JSON.stringify(this.choir))
+      storage()?.setItem(VIGIL, JSON.stringify(this.vigil))
     } catch {
       // Storage can be full or disabled. Play continues.
     }

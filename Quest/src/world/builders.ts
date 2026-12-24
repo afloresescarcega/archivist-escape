@@ -733,7 +733,10 @@ export function wreckage(w: Workshop, chapter: Chapter) {
     const pos = add(mul(radial(angle), dice.value(7.5, 24)), up(dice.value(-6, 10)))
     const s = dice.value(0.02, 0.5)
     const spin = turn(dice.value(0, TAU)).mul(turn(dice.value(0, TAU), RIGHT))
-    w.box(pos, [s, s * dice.value(0.6, 2.6), s], i % 5 === 0 ? F.bronze : F.slate, spin)
+    const size = s * dice.value(0.6, 2.6)
+    // Keep the bay behind the player clear, where the night comes apart.
+    if (pos[2] > 0 && Math.abs(pos[0]) < 0.2 * pos[2]) continue
+    w.box(pos, [s, size, s], i % 5 === 0 ? F.bronze : F.slate, spin)
     if (i % 8 === 0) w.box(add(pos, up(s * 1.44)), [s * 0.42, 0.022, s * 0.5], F.amber, spin)
   }
 }
@@ -788,7 +791,9 @@ export function neighborhoods(w: Workshop, chapter: Chapter) {
     const angle = (TAU * (i + dice.value(-0.36, 0.34))) / 64
     const radius = dice.value(13.4, 31)
     const crown = dice.value(-1.65, 1.34) + (i % 7 === 0 ? 2.31 : 0)
-    const summit = Math.abs(Math.sin(angle)) < 0.15 ? Math.min(-1.72, crown) : crown
+    // Low ahead, so the arch stands clear, and lower behind, where the sky has a hem.
+    const ceiling = Math.cos(angle) < 0 ? -4.2 : -1.72
+    const summit = Math.abs(Math.sin(angle)) < 0.15 ? Math.min(ceiling, crown) : crown
     const width = dice.value(0.36, 1.22)
     const tint = radius > 20 ? F.oxidized : F.slate
     w.local(ZERO, turn(angle), () => {

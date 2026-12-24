@@ -113,8 +113,6 @@ export class Palette {
         material.transparent = true
         material.depthWrite = false
         break
-      case 'beyond':
-        return this.tinted(this.corridor, [0.17, 0.29, 0.53])
       case 'shafts':
         return this.tinted(this.shaft, new Illumination(chapter).tint, 0.31)
       case 'mist':
@@ -138,7 +136,7 @@ export function reveal(node: THREE.Object3D, alpha: number) {
   node.visible = true
   node.traverse((child) => {
     const mesh = child as THREE.Mesh
-    if (!mesh.isMesh || !mesh.material) return
+    if (!(mesh.isMesh || (child as THREE.Sprite).isSprite) || !mesh.material) return
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
     for (const m of materials) {
       const base = (m.userData.base ??= { opacity: m.opacity, transparent: m.transparent })

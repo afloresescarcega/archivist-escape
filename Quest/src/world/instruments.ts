@@ -1,19 +1,21 @@
 // The machines within arm's reach: the intake valve, the gravity glass and the brass seal
-// that pauses the passage. Also the rings that show what a listening lock wants to hear.
+// that pauses the passage, and the reading glass. Also the rings that show what a listening lock wants to hear.
 import * as THREE from 'three'
 import { Archive, Chapter, isRoom, phrase, usesGravity, usesWater } from '../engine/archive'
 import { Valve } from '../engine/hands'
 import { Layout } from '../engine/handling'
 import { FRONT, mul, RIGHT, TAU, turn, UP, V, dial, add } from '../engine/math'
+import { glassMesh } from './lens'
 import { Palette } from './palette'
 import { Finish as F, Workshop } from './workshop'
 
-export type Tool = 'valve' | 'glass' | 'seal'
+export type Tool = 'valve' | 'glass' | 'seal' | 'lens'
 
 const PLACES: Record<Tool, { at: V; reach: number }> = {
   valve: { at: [-0.35, -0.38, -0.68], reach: 0.125 },
   glass: { at: [0.35, -0.36, -0.68], reach: 0.125 },
   seal: { at: [0, -0.5, -0.62], reach: 0.05 },
+  lens: { at: [-0.92, -0.3, -1.12], reach: 0.12 },
 }
 
 const approach = (from: number, to: number, rate: number, dt: number) => to + (from - to) * Math.exp(-rate * dt)
@@ -67,18 +69,19 @@ export class Instruments {
   readonly tools: Record<Tool, THREE.Group>
   private readonly spin: Record<'valve' | 'glass', THREE.Object3D>
   private readonly materials: Record<Tool, THREE.MeshBasicMaterial>
-  private readonly glow: Record<Tool, number> = { valve: 0, glass: 0, seal: 0 }
+  private readonly glow: Record<Tool, number> = { valve: 0, glass: 0, seal: 0, lens: 0 }
   private readonly pins: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>[] = []
   private readonly rings = new THREE.Group()
   private readonly bead: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>
   private shown: Chapter | null = null
   private kick = 0
   private time = 0
+  borrowed = false // Whether the reading glass is in the player's hand.
   lean = 0 // How far a hand has turned the glass from rest.
 
   constructor(palette: Palette) {
     const material = () => palette.material('artifact', Chapter.scriptorium)
-    this.materials = { valve: material(), glass: material(), seal: material() }
+    this.materials = { valve: material(), glass: material(), seal: material(), lens: material() }
     const group = (tool: Tool) => {
       const g = new THREE.Group()
       const at = new THREE.Vector3(...PLACES[tool].at)
@@ -87,11 +90,14 @@ export class Instruments {
       this.root.add(g)
       return g
     }
-    this.tools = { valve: group('valve'), glass: group('glass'), seal: group('seal') }
+    this.tools = { valve: group('valve'), glass: group('glass'), seal: group('seal'), lens: group('lens') }
     this.spin = { valve: model(this.materials.valve, wheel), glass: model(this.materials.glass, hourglass) }
     this.tools.valve.add(model(this.materials.valve, backplate), this.spin.valve)
     this.tools.glass.add(this.spin.glass)
     this.tools.seal.add(model(this.materials.seal, seal))
+    const loupe = glassMesh(this.materials.lens)
+    loupe.rotation.z = -0.5
+    this.tools.lens.add(loupe)
     const dot = new THREE.SphereGeometry(0.0075, 12, 8)
     for (let i = 0; i < Valve.need; i++) {
       const pin = new THREE.Mesh(dot, new THREE.MeshBasicMaterial({ toneMapped: false }))
@@ -153,6 +159,7 @@ export class Instruments {
     this.tools.valve.visible = working && usesWater(game.chapter)
     this.tools.glass.visible = working && usesGravity(game.chapter)
     this.tools.seal.visible = playing
+    this.tools.lens.visible = playing && !this.borrowed
     this.compose(game.chapter)
     this.rings.visible = working && !game.tuned
   }

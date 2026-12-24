@@ -14,6 +14,7 @@ import { Gallery, isShown } from './world/gallery'
 import { lightmapURL, loadTexture, Palette, reveal } from './world/palette'
 import { ChoirView } from './world/choir'
 import { Instruments, Tool } from './world/instruments'
+import { Lens } from './world/lens'
 import { Crossing, PassageScene } from './world/passage'
 import { Button, Panel } from './ui/panel'
 import { Caption, CAPTION_WIDTH, drawCaption, drawFolio, drawPlaque, drawSite, drawStatus, FOLIO_WIDTH, PLAQUE_WIDTH, SITE_WIDTH } from './ui/views'
@@ -58,6 +59,7 @@ type Hold = { pointer: Pointer } & (
   | { kind: 'twist'; tool: 'valve' | 'glass'; twist: Twist; near: boolean; turned: number; told: boolean }
   | { kind: 'haul'; target: Hauled; from: { hand: V; pitch: number }; pulled: number }
   | { kind: 'crystal'; distance: number; home: boolean }
+  | { kind: 'lens'; keyed: boolean } // `keyed` means the space bar is holding it up.
   | { kind: 'page'; distance: number; start: THREE.Vector3; trail: Grip }
 )
 
@@ -124,8 +126,11 @@ export class Stage {
   private wheelTime = 0
   private choir: ChoirView | null = null
   private choirRoom: Gallery | null = null
-  private caption: { says: Caption; until: number; about?: string } | null = null
+  private caption: { says: Caption; until: number; about?: string; at?: V } | null = null
   private instruments: Instruments | null = null
+  private lens: Lens | null = null
+  private farewellAt: number | null = null
+  private nextGull = 0
   private hold: Hold | null = null
   private squeeze: { a: Pointer; b: Pointer; distance: number } | null = null
   private readonly page = new THREE.Vector3() // How far the open page has been dragged.
@@ -271,6 +276,7 @@ export class Stage {
     this.failed = false
     this.choir?.clear()
     this.choirRoom = null
+    this.farewellAt = null
     this.caption = null
     this.answerAt = null
     this.session.leave()
@@ -302,6 +308,8 @@ export class Stage {
       if (!this.instruments) {
         this.instruments = new Instruments(palette)
         this.anchor.add(this.instruments.root)
+        this.lens = new Lens(palette)
+        this.scene.add(this.lens.root)
       }
       if (token !== this.token) return
       this.beginCrossing(palette, game.chapter)
@@ -390,8 +398,56 @@ export class Stage {
     if (this.current && !session.crossing) session.unwind(dt)
     this.updateInstruments(dt)
     this.updateChoir(dt)
+    this.lookOut(dt)
     session.soundscape.listen(this.listener())
     this.renderer.render(this.scene, this.camera)
+  }
+
+  // MARK: The reading glass
+
+  private lookOut(dt: number) {
+    const { lens, hold, session } = this
+    const room = this.current
+    const raised = hold?.kind === 'lens' && hold.pointer.tracked
+    if (this.instruments) this.instruments.borrowed = hold?.kind === 'lens'
+    if (room) room.outside.glass = raised
+    this.passTime()
+    if (!lens) return
+    if (!raised || !room) {
+      lens.lower()
+      session.vigil.lower()
+      return
+    }
+    const { pointer } = hold
+    const eye = this.anchor.localToWorld(this.head.clone())
+    // The hand closes on the handle, so the glass sits just above it.
+    const at = pointer.source && pointer.pinch ? pointer.pinch.clone().add(new THREE.Vector3(0, 0.15, 0)) : pointer.ray.at(0.52, new THREE.Vector3())
+    lens.raise(at, eye, dt)
+    const direction = lens.direction.clone().transformDirection(this.anchor.matrixWorld.clone().invert())
+    const sight = session.study(this.head.toArray() as V, direction.toArray() as V, dt)
+    if (sight) {
+      const spot = this.head.clone().addScaledVector(direction, 1.1)
+      spot.y -= 0.33
+      this.caption = { says: { kind: 'sight', sight }, until: this.elapsed + 4 + sight.line.length * 0.06, at: spot.toArray() as V }
+      this.feel(pointer, 0.5, 60)
+    }
+    const pointers = [...this.pointers.values()].flatMap((p) => [p.line, p.dot, p.hand, p.body])
+    lens.capture(this.renderer, this.scene, [this.instruments?.root, ...this.allPanels().map((p) => p.mesh), ...pointers])
+  }
+
+  // Gulls carry through the gap in the night. Past the last door, the farewell waits its turn.
+  private passTime() {
+    const { session } = this
+    const { chapter } = session.game
+    if (session.crossing || this.current?.game.chapter !== chapter) return
+    const outdoors = chapter === Chapter.escaped
+    if (chapter >= Chapter.meridian && this.elapsed >= this.nextGull) {
+      if (this.nextGull > 0) session.gull(outdoors ? [1, 1, -4] : [0.4, 1, 4], [0, 0, 0.04, 0.08, 0.12, 0.2][chapter])
+      this.nextGull = this.elapsed + 8 + 9 * Math.random()
+    }
+    if (this.farewellAt == null || session.sheet || this.hold?.kind === 'lens' || this.elapsed < this.farewellAt) return
+    this.farewellAt = null
+    session.farewell()
   }
 
   private listener(): THREE.Object3D {
@@ -603,9 +659,10 @@ export class Stage {
     // Keep clear of the farewell.
     if (beside && game.chapter === Chapter.escaped) beside.x = (beside.x < 0 ? -1 : 1) * Math.max(0.74, Math.abs(beside.x))
     const whisper = speaking?.kind === 'whisper'
-    const words = speaking?.kind === 'resident' ? `${speaking.id}` : speaking?.text
-    const spot = (beside?.toArray() ?? [0, 0.36, -1.1]) as V
-    attach(this.panels.caption, spot, 0.46, (!!beside || (whisper && playing)) && !session.crossing, `${v}|${words}`)
+    const seen = speaking?.kind === 'sight' ? speaking.sight.id : null
+    const words = speaking?.kind === 'resident' ? `${speaking.id}` : speaking?.kind === 'whisper' ? speaking.text : seen
+    const spot = (beside?.toArray() ?? caption?.at ?? [0, 0.36, -1.1]) as V
+    attach(this.panels.caption, spot, 0.46, (!!beside || ((whisper || seen != null) && playing)) && !session.crossing, `${v}|${words}`)
   }
 
   // MARK: Residents
@@ -630,6 +687,7 @@ export class Stage {
       this.caption = null
       this.nextBeacon = this.elapsed + 5
       this.answerAt = chapter >= Chapter.table ? this.elapsed + 1.6 : null
+      this.farewellAt = chapter === Chapter.escaped ? this.elapsed + 24 : null
     }
     const fresh = choir.show(session.choir.present(chapter), chapter)
     const beckons = new Map<number, THREE.Ray>()
@@ -945,6 +1003,12 @@ export class Stage {
       this.feel(pointer, 0.4, 30)
       return true
     }
+    // The glass is light enough for the other hand while you carry something.
+    if (tool === 'lens') {
+      this.hold = { pointer, kind: 'lens', keyed: false }
+      this.feel(pointer, 0.3, 25)
+      return true
+    }
     if (machines) return false
     const part = hover?.kind === 'part' ? hover.part : null
     if (part === 'prism') {
@@ -1067,7 +1131,7 @@ export class Stage {
     const session = this.session
     switch (target) {
       case 'seal':
-        session.sheet = { kind: 'settings' }
+        this.pause()
         break
       case 'journal':
         session.openJournal()
@@ -1082,6 +1146,11 @@ export class Stage {
         session.act(session.game.canEscape ? { kind: 'cross' } : { kind: 'shrink' })
         break
     }
+  }
+
+  private pause() {
+    this.farewellAt = null
+    this.session.sheet = { kind: this.session.game.chapter === Chapter.escaped ? 'farewell' : 'settings' }
   }
 
   // Lets go without finishing. Everything returns to where it was.
@@ -1189,7 +1258,7 @@ export class Stage {
       this.squeeze = null
       return
     }
-    if (this.hold?.pointer === pointer) {
+    if (this.hold?.pointer === pointer && !(this.hold.kind === 'lens' && this.hold.keyed)) {
       this.releaseHold(this.hold)
       return
     }
@@ -1297,7 +1366,7 @@ export class Stage {
       el.setPointerCapture(event.pointerId)
       this.aimMouse(mouse, event)
       this.selectStart(mouse)
-      if (!this.drag && !this.hold && !mouse.press) this.look.dragging = true
+      if (!this.drag && !this.handful && !mouse.press) this.look.dragging = true
       this.look.moved = 0
       this.look.x = event.clientX
       this.look.y = event.clientY
@@ -1305,7 +1374,7 @@ export class Stage {
     el.addEventListener('pointermove', (event) => {
       if (this.mode !== 'flat') return
       this.aimMouse(mouse, event)
-      if (this.look.dragging || (mouse.press && !this.drag && !this.hold)) this.lookAround(mouse, event)
+      if (this.look.dragging || (mouse.press && !this.drag && !this.handful)) this.lookAround(mouse, event)
     })
     el.addEventListener('pointerup', (event) => {
       if (this.mode !== 'flat' || event.button !== 0) return
@@ -1317,10 +1386,23 @@ export class Stage {
     window.addEventListener('keydown', (event) => {
       if (this.mode !== 'flat') return
       if (event.key.toLowerCase() === 'h' && !event.repeat) this.whisper()
+      if (event.code === 'Space') {
+        event.preventDefault()
+        if (!this.hold && !this.drag && !this.session.sheet && !this.session.busy) this.hold = { pointer: mouse, kind: 'lens', keyed: true }
+      }
       if (event.key !== 'Escape') return
-      if (this.session.sheet) this.session.dismiss()
-      else this.session.sheet = { kind: 'settings' }
+      if (this.session.sheet?.kind === 'farewell') this.session.sheet = null
+      else if (this.session.sheet) this.session.dismiss()
+      else this.pause()
     })
+    window.addEventListener('keyup', (event) => {
+      if (event.code === 'Space' && this.hold?.kind === 'lens' && this.hold.keyed) this.dropHold()
+    })
+  }
+
+  // Whether a mouse drag is busy with something other than turning the view.
+  private get handful() {
+    return this.hold != null && !(this.hold.kind === 'lens' && this.hold.keyed)
   }
 
   private aimMouse(mouse: Pointer, event: PointerEvent) {
