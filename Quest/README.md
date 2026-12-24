@@ -1,5 +1,7 @@
 # The Last Index for Meta Quest 3
 
+**[Play it in your headset's browser](https://afloresescarcega.github.io/archivist-escape/)**
+
 This folder ports the visionOS game to Quest 3 as a WebXR app. It runs in the Meta Quest Browser as a full immersive-vr session, with the same four chambers, harder locks you work by hand, and the same crossings, water, writing, art and sound. It also runs on a computer screen with a mouse.
 
 The port reuses the original assets directly. Vite serves `../Game/Resources`, so the textures, baked lighting and audio are the same files the visionOS app ships. The procedural architecture is a line-for-line TypeScript port of the Swift generators. The tests check that every lit layer produces exactly the vertex counts recorded in the baked lightmaps.
@@ -18,7 +20,11 @@ npm run dev
 2. The development server uses a self-signed certificate because WebXR requires HTTPS. Choose **Advanced → Proceed** once.
 3. Face the direction you want the table to appear, then choose **Begin passage**. You can stay seated or standing in one place.
 
-To play without a computer, run `npm run build` and upload `dist/` to any HTTPS static host. In the Quest Browser, open the page menu and choose **Install** to add it to your app library. The game needs the host to be reachable when it loads.
+To play without a computer, open the published link above. Every push to `main` that touches the game [rebuilds it for GitHub Pages](../.github/workflows/pages.yml). In the Quest Browser, open the page menu and choose **Install** to add it to your app library. The page must be reachable when the game loads.
+
+### On Apple Vision Pro
+
+The same link should open in Safari on visionOS 2 or later. Look at an object and pinch to take hold of it. Safari never tells a page where you're looking, so objects don't light up before you pinch. Allow hand tracking when Safari asks if you want to stir the water, touch residents or cup a hand to your ear. This has been tested only with simulated pinches, not on a headset.
 
 ## At the table
 
