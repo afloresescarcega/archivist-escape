@@ -31,6 +31,7 @@ interface Pointer {
   source: XRInputSource | null
   ray: THREE.Ray
   grip: THREE.Vector3 | null
+  gap: number // Between thumb and index fingertips, on a tracked hand.
   pinch: THREE.Vector3 | null // Between thumb and index finger, or the controller's grip.
   wrist: THREE.Quaternion
   down: boolean
@@ -48,6 +49,10 @@ interface Pointer {
 // How far two hands must stretch or squeeze per scale step, in doublings of their distance.
 // The first step comes at about 1.2 times the starting distance, the second at 1.8.
 const STRETCH = 0.56
+
+// Meters between finger and thumb when a tracked hand starts and stops counting as pinched.
+const PINCHED = 0.02
+const PARTED = 0.045
 
 interface Drag {
   pointer: Pointer
@@ -115,7 +120,7 @@ export class Stage {
   private readonly panels: { plaque: Panel; folio: Panel; status: Panel; caption: Panel; sites: Record<Site, Panel> }
   private readonly pointers = new Map<string, Pointer>()
   private drag: Drag | null = null
-  private magnify: { pointer: Pointer; distance: number; start: number | null; at: THREE.Vector3 } | null = null
+  private magnify: { pointer: Pointer | null; distance: number; start: number | null; at: THREE.Vector3 } | null = null
   private mode: 'xr' | 'flat' | null = null
   private gazes = false // Pinches follow the eyes, as on Vision Pro, and tracked hands only pose.
   private xrSession: XRSession | null = null
@@ -567,6 +572,7 @@ export class Stage {
       }
       mesh.setMatrixAt(i, matrix)
     })
+    pointer.gap = tips.length === 2 ? tips[0].distanceTo(tips[1]) : Infinity
     if (tips.length === 2) pointer.pinch = tips[0].clone().lerp(tips[1], 0.5)
     mesh.instanceMatrix.needsUpdate = true
     mesh.visible = shown > 0
@@ -784,7 +790,16 @@ export class Stage {
 
   // MARK: Pointers
 
+  private readonly pinchIds = new WeakMap<XRInputSource, number>()
+  private nextPinch = 0
+
   private keyFor(source: XRInputSource) {
+    // Two gaze pinches can look alike, down to the handedness, so each source is its own pointer.
+    if (source.targetRayMode === 'transient-pointer') {
+      let id = this.pinchIds.get(source)
+      if (id == null) this.pinchIds.set(source, (id = this.nextPinch++))
+      return `pinch-${id}`
+    }
     return `${source.handedness}-${source.hand ? 'hand' : 'controller'}-${source.targetRayMode}`
   }
 
@@ -835,6 +850,7 @@ export class Stage {
       source,
       ray: new THREE.Ray(),
       grip: null,
+      gap: Infinity,
       pinch: null,
       wrist: new THREE.Quaternion(),
       down: false,
@@ -991,18 +1007,24 @@ export class Stage {
   }
 
   private span(a: Pointer, b: Pointer) {
-    return Math.max(0.05, this.palm(a).distanceTo(this.palm(b)))
+    // Two gaze pinches are always the two hands, and their joints say best where those are.
+    const gazing = [a, b].every((p) => p.source?.targetRayMode === 'transient-pointer')
+    return (gazing ? this.handSpan() : null) ?? Math.max(0.05, (a.grip ?? a.ray.origin).distanceTo(b.grip ?? b.ray.origin))
   }
 
-  // Where the hand is. A gaze pinch without a grip starts its ray at the eyes, so the
-  // tracked hand on the same side stands in for it.
-  private palm(pointer: Pointer): THREE.Vector3 {
-    if (pointer.grip) return pointer.grip
-    const side = pointer.source?.handedness
-    if (pointer.source?.targetRayMode === 'transient-pointer' && side !== 'none') {
-      for (const p of this.pointers.values()) if (p.source?.hand && p.source.handedness === side && p.pinch) return p.pinch
-    }
-    return pointer.ray.origin
+  private trackedHands() {
+    return [...this.pointers.values()].filter((p) => p.source?.hand && p.pinch && p.gap < Infinity)
+  }
+
+  private handSpan(): number | null {
+    const [a, b] = this.trackedHands()
+    return a && b ? Math.max(0.05, a.pinch!.distanceTo(b.pinch!)) : null
+  }
+
+  // Whether both tracked hands have finger and thumb within `gap` of each other.
+  private bothPinch(gap: number) {
+    const hands = this.trackedHands()
+    return hands.length === 2 && hands.every((p) => p.gap < gap)
   }
 
   // A hand that closes right on the object takes it, wherever its ray points.
@@ -1354,6 +1376,10 @@ export class Stage {
 
   private continueDrag() {
     if (!this.drag) return
+    // The browser may not report the second pinch of a pair, so watch the fingers as well.
+    if (!this.magnify && !this.hold && this.drag.pointer.source?.targetRayMode === 'transient-pointer' && this.bothPinch(PINCHED)) {
+      this.magnify = { pointer: null, distance: this.handSpan()!, start: null, at: this.held(this.drag) }
+    } else if (this.magnify && !this.magnify.pointer && !this.bothPinch(PARTED)) this.magnify = null
     const magnify = this.magnify
     if (magnify) {
       // The object stays put while two hands stretch it, so it can't drift onto a mount or ring.
@@ -1362,7 +1388,10 @@ export class Stage {
       magnify.at = at
     }
     this.carry(false)
-    if (magnify && this.drag) this.resizeBy(this.span(this.drag.pointer, magnify.pointer) / magnify.distance, magnify)
+    if (magnify && this.drag) {
+      const span = magnify.pointer ? this.span(this.drag.pointer, magnify.pointer) : this.handSpan()
+      if (span) this.resizeBy(span / magnify.distance, magnify)
+    }
   }
 
   // Two-handed stretch, as the MagnifyGesture on visionOS.
