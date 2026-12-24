@@ -5,163 +5,41 @@ import {
   CHAPTERS,
   FRAGMENTS,
   isRoom,
-  Measure,
-  measureLabel,
   operatorNote,
   Site,
-  usesGravity,
-  usesWater,
 } from '../engine/archive'
 import { RESIDENTS, residentsOf } from '../engine/choir'
 import { Session } from '../session'
-import { COLORS, drawIcon, Icon, Painter } from './panel'
+import { COLORS, Icon, Painter } from './panel'
 
 const pad2 = (n: number) => String(n).padStart(2, '0')
 
-interface Item {
-  width: number
-  draw: (x: number) => void
-}
+// MARK: Plaque
 
-// MARK: Console.swift
+export const PLAQUE_WIDTH = 520
 
-export const CONSOLE_WIDTH = 754
-
-export function drawConsole(p: Painter, session: Session): number {
+// A line of engraved text. Nothing on it can be pressed: the room is the interface.
+export function drawPlaque(p: Painter, session: Session): number {
   const game = session.game
-  const W = CONSOLE_WIDTH
-  const padX = 27
-  const busy = session.busy
-  // Measure the objective first so the card can grow to two lines.
-  const message = session.notice || game.objective
-  const lines = p.wrap(message, W - padX * 2, 21, 'sans', 500).slice(0, 2)
-  const textHeight = Math.max(42, lines.length * 27)
-  const H = 19 + 40 + 7 + textHeight + 7 + 1 + 7 + 62 + 19
-  p.enamel(1, 1, W - 2, H - 2)
-  let y = 19
-  // Header
-  const label = isRoom(game.chapter) ? `${pad2(game.chapter + 1)}  /  04` : 'Origin'
-  p.inscription(label, padX, y + 20, 15)
-  const labelWidth = p.inscriptionWidth(label, 15)
-  p.text(chapterInfo.title(game.chapter), padX + labelWidth + 12, y + 21, { size: 25, family: 'serif', weight: 500 })
-  let tag = 'PELAGOS'
-  if (game.sealed) tag = 'STORED'
-  else if (isRoom(game.chapter)) tag = chapterInfo.archive(game.chapter).toUpperCase()
-  const tagWidth = p.measure(tag, 14, 'mono', 500, 1.5)
-  p.text(tag, W - padX, y + 20, { size: 14, family: 'mono', weight: 500, color: COLORS.tide, tracking: 1.5, align: 'right' })
-  const crystalWidth = 13 * 2 + 4 * 15 + 3 * 7
-  const cx = W - padX - tagWidth - 12 - crystalWidth
-  const crystal = p.area('crystal', cx, y, crystalWidth, 40, !busy, () => session.inspectCrystal())
-  p.roundRect(cx, y, crystalWidth, 40, 20)
-  p.ctx.fillStyle = crystal.hovered ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.08)'
-  p.ctx.fill()
+  const W = PLAQUE_WIDTH
+  const message = session.transferring ? 'Hold still. The crystal is writing.' : session.notice || game.objective
+  const lines = p.wrap(message, W - 60, 23, 'serif', 500)
+  const H = 48 + lines.length * 30 + 20
+  p.enamel(1, 1, W - 2, H - 2, 24)
+  p.inscription(chapterInfo.title(game.chapter), 30, 32, 13)
   for (let i = 0; i < 4; i++) {
     const done = i < game.completed
-    p.diamond(cx + 13 + 7.5 + i * 22, y + 20, 17, done, done ? COLORS.tide : COLORS.gold)
+    p.diamond(W - 36 - (3 - i) * 18, 31, 14, done, done ? COLORS.tide : COLORS.gold)
   }
-  y += 40 + 7
-  // Objective or notice
-  p.paragraph(lines, padX, y + (textHeight - lines.length * 27) / 2, {
-    size: 21,
+  p.paragraph(lines, W / 2, 48, {
+    size: 23,
+    family: 'serif',
     weight: 500,
-    leading: 27,
+    leading: 30,
+    align: 'center',
     color: session.notice ? COLORS.gold : COLORS.parchment,
   })
-  y += textHeight + 7
-  p.divider(padX, y, W - padX * 2)
-  y += 1 + 7
-  // Controls
-  p.dimmed = busy
-  const rowY = y + 6
-  p.round('Pause', 'pause', padX, rowY, { action: () => (session.sheet = { kind: 'settings' }) })
-  p.round('Fragments', session.unread ? 'bookFill' : 'book', padX + 60, rowY, {
-    action: () => session.openJournal(),
-    badge: session.unread,
-  })
-  p.round('Clue', 'question', W - padX - 50, rowY, { action: () => (session.sheet = { kind: 'hint' }) })
-  p.dimmed = false
-  const items = controls(p, session, rowY)
-  const total = items.reduce((s, i) => s + i.width, 0) + 10 * Math.max(0, items.length - 1)
-  const left = padX + 120
-  const right = W - padX - 60
-  let x = left + (right - left - total) / 2
-  for (const item of items) {
-    item.draw(x)
-    x += item.width + 10
-  }
   return H
-}
-
-// The shrink and enlarge controls with the current measure between them.
-function scaleControls(p: Painter, session: Session, y: number): Item[] {
-  const game = session.game
-  const busy = session.busy
-  const table = game.chapter === Chapter.table
-  const label = table ? game.bodyLabel : measureLabel(game.measure)
-  return [
-    {
-      width: 50,
-      draw: (x) =>
-        p.round('Shrink', 'minus', x, y, {
-          enabled: !busy && (table ? game.bodyStep < 2 : game.measure !== Measure.small),
-          action: () => session.scale(-1),
-        }),
-    },
-    {
-      width: 53,
-      draw: (x) => p.text(label, x + 26.5, y + 26, { size: 23, weight: 600, color: COLORS.gold, align: 'center' }),
-    },
-    {
-      width: 50,
-      draw: (x) =>
-        p.round('Enlarge', 'plus', x, y, {
-          enabled: !busy && (table ? game.bodyStep > 0 : game.measure !== Measure.large),
-          action: () => session.scale(1),
-        }),
-    },
-  ]
-}
-
-function controls(p: Painter, session: Session, y: number): Item[] {
-  const game = session.game
-  const busy = session.busy
-  const command = (title: string, icon: Icon, action: () => void, primary = false): Item => ({
-    width: p.commandWidth(title),
-    draw: (x) => p.command(title, icon, x, y + 2, { primary, enabled: !busy, action }),
-  })
-  const scale = () => scaleControls(p, session, y)
-  if (session.transferring) {
-    const text = `Serializing  /  ${chapterInfo.archive(game.chapter)}`
-    return [{ width: p.inscriptionWidth(text), draw: (x) => p.inscription(text, x, y + 25) }]
-  }
-  if (game.sealed) return [command('Cross passage', 'arrowUpRight', () => session.act({ kind: 'cross' }), true)]
-  if (game.solved) {
-    return [
-      command(`Serialize ${chapterInfo.archive(game.chapter).toLowerCase()}`, 'save', () => session.act({ kind: 'serialize' }), true),
-    ]
-  }
-  if (game.chapter === Chapter.table) {
-    const items: Item[] = [{ width: p.inscriptionWidth('Self'), draw: (x) => p.inscription('Self', x, y + 25) }, ...scale()]
-    if (game.canEscape) items.push(command('Escape', 'arrowUpRight', () => session.act({ kind: 'cross' }), true))
-    return items
-  }
-  if (!isRoom(game.chapter)) return []
-  const items: Item[] = []
-  if (game.site === 'hand') items.push(...scale())
-  else if (game.chapter === Chapter.scriptorium) {
-    items.push(command('Lift prism', 'hand', () => session.act({ kind: 'tap', site: game.site }), true))
-  }
-  if (usesWater(game.chapter)) {
-    items.push(command(game.flooded ? 'Drain' : 'Flood', 'waves', () => session.act({ kind: 'water' })))
-  }
-  if (usesGravity(game.chapter)) {
-    items.push(
-      command(game.inverted ? 'Gravity down' : 'Gravity up', game.inverted ? 'arrowDown' : 'arrowUp', () =>
-        session.act({ kind: 'gravity' }),
-      ),
-    )
-  }
-  return items
 }
 
 // MARK: SiteButton
@@ -183,34 +61,19 @@ export function siteTitle(session: Session, site: Site) {
   }
 }
 
+// A nameplate for the mount, not a button.
 export function drawSite(p: Painter, session: Session, site: Site): number {
-  const game = session.game
   const title = siteTitle(session, site)
-  const enabled = (game.site === site || game.site === 'hand') && !session.busy
-  const x = 8
-  const y = 4
-  const w = 181
-  const h = 41
-  const state = p.area(site, x, y, w, h, enabled, () => session.act({ kind: 'tap', site }))
-  const c = p.ctx
-  c.globalAlpha = enabled ? 1 : 0.5
-  p.roundRect(x, y, w, h, h / 2)
-  c.fillStyle = state.hovered ? 'rgba(20, 60, 62, 0.97)' : 'rgba(6, 21, 24, 0.95)'
-  c.fill()
-  c.strokeStyle = state.hovered ? 'rgba(255, 207, 132, 0.9)' : 'rgba(255, 207, 132, 0.46)'
-  c.lineWidth = 1.2
-  c.stroke()
-  c.globalAlpha = 1
-  const color = game.site === site ? COLORS.gold : COLORS.tide
+  const color = session.game.site === site ? COLORS.gold : COLORS.tide
   let size = 19
-  while (size > 15 && p.measure(title, size, 'sans', 600) > w - 58) size -= 1
-  const textWidth = p.measure(title, size, 'sans', 600)
-  const start = x + (w - textWidth - 30) / 2
-  p.ctx.globalAlpha = enabled ? 1 : 0.5
-  drawIcon(p.ctx, game.site === site ? 'hand' : 'dotted', start + 10, y + h / 2, 20, color)
-  p.ctx.globalAlpha = 1
-  p.text(title, start + 30, y + h / 2 + 1, { size, weight: 600, color, alpha: enabled ? 1 : 0.5 })
-  return h + 8
+  while (size > 15 && p.measure(title, size, 'sans', 600) > 160) size -= 1
+  const w = p.measure(title, size, 'sans', 600) + 32
+  const x = (SITE_WIDTH - w) / 2
+  p.roundRect(x, 6, w, 32, 6)
+  p.ctx.fillStyle = 'rgba(6, 21, 24, 0.85)'
+  p.ctx.fill()
+  p.text(title, SITE_WIDTH / 2, 23, { size, weight: 600, color, align: 'center' })
+  return 44
 }
 
 // MARK: Folio.swift
@@ -231,16 +94,9 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
     const at = (f: () => void) => {
       if (draw) ops.push(f)
     }
-    const header = (eyebrow: string, title: string, close = true) => {
+    const header = (eyebrow: string, title: string) => {
       const top = y
       at(() => p.inscription(eyebrow, pad, top + 25, 15))
-      if (close) {
-        at(() =>
-          p.round('Close', 'close', W - pad - 50, top, {
-            action: () => (session.sheet = game.chapter === Chapter.escaped ? { kind: 'farewell' } : null),
-          }),
-        )
-      }
       y += 50 + 12
       const titleTop = y
       at(() => p.text(title, pad, titleTop + 24, { size: 40, family: 'serif' }))
@@ -287,23 +143,12 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
         text(record.source, 18, COLORS.tide, 500)
         prose(`“${record.text}”`)
         divider(0.42)
-        const top = y
-        at(() => {
-          p.round('Previous fragment', 'left', pad, top, { enabled: index > 0, action: () => session.showLog(index - 1) })
-          p.round('Next fragment', 'right', W - pad - 50, top, {
-            enabled: index < session.latest,
-            action: () => session.showLog(index + 1),
-          })
-          const count = session.latest + 1
-          const spacing = 22
-          const start = W / 2 - ((count - 1) * spacing) / 2
-          for (let n = 0; n < count; n++) {
-            const x = start + n * spacing
-            const s = p.area(`fragment-${n}`, x - 10, top + 10, 20, 30, n !== index, () => session.showLog(n))
-            p.diamond(x, top + 25, s.hovered ? 18 : 14, n === index, COLORS.gold)
-          }
-        })
-        y += 50
+        text(
+          game.chapter === Chapter.escaped ? 'Toss this page away.' : 'Toss this page away. Pull another from the book.',
+          17,
+          COLORS.gold,
+          500,
+        )
         break
       }
       case 'manifest':
@@ -322,17 +167,7 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
           })
           y += 24 + lines.length * 29 + 18
         }
-        break
-      case 'hint':
-        header('Operator assistance', chapterInfo.title(game.chapter))
-        prose(game.hint)
-        divider()
-        if (isRoom(game.chapter)) text(session.choir.whisper(game), 20, COLORS.gold, 500)
-        text(
-          'Hold the trigger or pinch to carry. Release at a green rim to place. Flick the thumbstick, use two hands or the dial to change scale. Let go mid-swing to throw. Shake or tap a held object to ring it.',
-          20,
-          COLORS.tide,
-        )
+        text('Toss this page away when you’re done.', 17, COLORS.gold, 500)
         break
       case 'settings': {
         header('Progress saved on device', 'Passage paused')
@@ -383,14 +218,14 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
         ])
         break
       case 'farewell':
-        header('Passage complete   /   04 of 04', 'The last index', false)
+        header('Passage complete   /   04 of 04', 'The last index')
         prose(
           `The city fits in your hand. A kettle coming to the boil. A wheel skipping a tooth. A thousand people holding the same note.\n\nYou send the usual roll call. This time, you leave the line open.${
             session.choir.answer && `\n\n${session.choir.answer}`
           }`,
         )
         row([
-          { title: 'Read fragments', icon: 'book', action: () => session.showLog(session.latest) },
+          { title: 'Read fragments', icon: 'book', action: () => session.openJournal() },
           { title: 'Return to title', icon: 'arrowRight', primary: true, action: leave },
         ])
         break
@@ -407,16 +242,21 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
 
 export const CAPTION_WIDTH = 470
 
-export function drawCaption(p: Painter, session: Session, id: number): number {
-  const who = RESIDENTS[id]
+export type Caption = { kind: 'resident'; id: number } | { kind: 'whisper'; text: string }
+
+export function drawCaption(p: Painter, session: Session, caption: Caption | null): number {
+  if (!caption) return 1
+  const who = caption.kind === 'resident' ? RESIDENTS[caption.id] : null
   const pad = 26
-  const lines = p.wrap(`“${who.line}”`, CAPTION_WIDTH - pad * 2, 23, 'serif')
+  const lines = p.wrap(`“${caption.kind === 'whisper' ? caption.text : who!.line}”`, CAPTION_WIDTH - pad * 2, 23, 'serif')
   const H = pad + 32 + 26 + lines.length * 31 + pad - 6
   p.enamel(1, 1, CAPTION_WIDTH - 2, H - 2, 26)
-  p.text(who.name, pad, pad + 13, { size: 25, family: 'serif', weight: 500, color: COLORS.gold })
-  const tally = `${session.choir.count(who.chapter)} / ${residentsOf(who.chapter).length}`
-  p.text(tally, CAPTION_WIDTH - pad, pad + 13, { size: 16, color: COLORS.gold, align: 'right', alpha: 0.8 })
-  p.text(who.trade, pad, pad + 40, { size: 17, weight: 500, color: COLORS.tide })
+  p.text(who?.name ?? 'A voice at your ear', pad, pad + 13, { size: 25, family: 'serif', weight: 500, color: COLORS.gold })
+  if (who) {
+    const tally = `${session.choir.count(who.chapter)} / ${residentsOf(who.chapter).length}`
+    p.text(tally, CAPTION_WIDTH - pad, pad + 13, { size: 16, color: COLORS.gold, align: 'right', alpha: 0.8 })
+  }
+  p.text(who?.trade ?? 'Keep listening for more', pad, pad + 40, { size: 17, weight: 500, color: COLORS.tide })
   p.paragraph(lines, pad, pad + 58, { size: 23, family: 'serif', leading: 31 })
   return H
 }

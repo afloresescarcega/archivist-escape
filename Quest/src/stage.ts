@@ -4,7 +4,8 @@ import * as THREE from 'three'
 import { Archive, Chapter, ArchiveData, isRoom, Measure, Site } from './engine/archive'
 import { RESIDENTS } from './engine/choir'
 import { impact } from './engine/fluid'
-import { Layout } from './engine/handling'
+import { cupped, haul, OVERTURNED, Twist } from './engine/hands'
+import { Grip, Layout } from './engine/handling'
 import { V } from './engine/math'
 import { Session } from './session'
 import { BuiltRoom, buildRoom, loadLightmapWords } from './world/build'
@@ -12,21 +13,26 @@ import { Part } from './world/blueprint'
 import { Gallery, isShown } from './world/gallery'
 import { lightmapURL, loadTexture, Palette, reveal } from './world/palette'
 import { ChoirView } from './world/choir'
+import { Instruments, Tool } from './world/instruments'
 import { Crossing, PassageScene } from './world/passage'
 import { Button, Panel } from './ui/panel'
-import { CAPTION_WIDTH, CONSOLE_WIDTH, drawCaption, drawConsole, drawFolio, drawSite, drawStatus, FOLIO_WIDTH, SITE_WIDTH } from './ui/views'
+import { Caption, CAPTION_WIDTH, drawCaption, drawFolio, drawPlaque, drawSite, drawStatus, FOLIO_WIDTH, PLAQUE_WIDTH, SITE_WIDTH } from './ui/views'
 import { Illumination } from './world/builders'
 
 type Hover =
   | { kind: 'panel'; panel: Panel; button: Button | null; distance: number; point: THREE.Vector3 }
   | { kind: 'part'; part: Part; distance: number; point: THREE.Vector3 }
   | { kind: 'light'; id: number; distance: number; point: THREE.Vector3 }
+  | { kind: 'tool'; tool: Tool; distance: number; point: THREE.Vector3 }
 
 interface Pointer {
   id: string
   source: XRInputSource | null
   ray: THREE.Ray
   grip: THREE.Vector3 | null
+  pinch: THREE.Vector3 | null // Between thumb and index finger, or the controller's grip.
+  wrist: THREE.Quaternion
+  down: boolean
   tracked: boolean
   hover: Hover | null
   press: Hover | null
@@ -43,6 +49,17 @@ interface Drag {
   distance: number
   start: THREE.Vector3
 }
+
+type Hauled = 'passage' | 'model' | 'journal' | 'carrier' | 'seal'
+const HAULED: Hauled[] = ['passage', 'model', 'journal', 'carrier', 'seal']
+
+// Anything a hand has hold of besides the artifact.
+type Hold = { pointer: Pointer } & (
+  | { kind: 'twist'; tool: 'valve' | 'glass'; twist: Twist; near: boolean; turned: number; told: boolean }
+  | { kind: 'haul'; target: Hauled; from: { hand: V; pitch: number }; pulled: number }
+  | { kind: 'crystal'; distance: number; home: boolean }
+  | { kind: 'page'; distance: number; start: THREE.Vector3; trail: Grip }
+)
 
 const SITES: Site[] = ['cradle', 'middle', 'receiver']
 const JOINTS: XRHandJoint[] = [
@@ -89,7 +106,7 @@ export class Stage {
   private readonly worker: Worker | null = null
   private readonly jobs = new Map<number, (room: BuiltRoom | null) => void>()
   private nextJob = 1
-  private readonly panels: { console: Panel; folio: Panel; status: Panel; caption: Panel; sites: Record<Site, Panel> }
+  private readonly panels: { plaque: Panel; folio: Panel; status: Panel; caption: Panel; sites: Record<Site, Panel> }
   private readonly pointers = new Map<string, Pointer>()
   private drag: Drag | null = null
   private magnify: { pointer: Pointer; distance: number; start: number | null } | null = null
@@ -107,7 +124,13 @@ export class Stage {
   private wheelTime = 0
   private choir: ChoirView | null = null
   private choirRoom: Gallery | null = null
-  private caption: { id: number; until: number } | null = null
+  private caption: { says: Caption; until: number; about?: string } | null = null
+  private instruments: Instruments | null = null
+  private hold: Hold | null = null
+  private squeeze: { a: Pointer; b: Pointer; distance: number } | null = null
+  private readonly page = new THREE.Vector3() // How far the open page has been dragged.
+  private fling: { velocity: THREE.Vector3; age: number } | null = null
+  private ear = { held: 0, heard: false }
   private nextBeacon = 0
   private answerAt: number | null = null
   onExit?: () => void
@@ -133,10 +156,10 @@ export class Stage {
 
     const leave = () => this.exit()
     this.panels = {
-      console: new Panel('console', CONSOLE_WIDTH, 280, (p) => drawConsole(p, session)),
+      plaque: new Panel('plaque', PLAQUE_WIDTH, 220, (p) => drawPlaque(p, session)),
       folio: new Panel('folio', FOLIO_WIDTH, 900, (p) => drawFolio(p, session, leave)),
       status: new Panel('status', 520, 260, (p) => drawStatus(p, session, this.failed, this.elapsed * 6, leave)),
-      caption: new Panel('caption', CAPTION_WIDTH, 260, (p) => drawCaption(p, session, this.caption?.id ?? 0), true),
+      caption: new Panel('caption', CAPTION_WIDTH, 260, (p) => drawCaption(p, session, this.caption?.says ?? null), true),
       sites: {
         cradle: new Panel('cradle', SITE_WIDTH, 60, (p) => drawSite(p, session, 'cradle'), true),
         middle: new Panel('middle', SITE_WIDTH, 60, (p) => drawSite(p, session, 'middle'), true),
@@ -168,7 +191,7 @@ export class Stage {
 
   private allPanels(): Panel[] {
     const p = this.panels
-    return [p.console, p.folio, p.status, p.caption, p.sites.cradle, p.sites.middle, p.sites.receiver]
+    return [p.plaque, p.folio, p.status, p.caption, p.sites.cradle, p.sites.middle, p.sites.receiver]
   }
 
   private resize() {
@@ -220,6 +243,10 @@ export class Stage {
     this.cancelGrip()
     this.drag = null
     this.magnify = null
+    this.dropHold()
+    this.squeeze = null
+    this.fling = null
+    this.page.set(0, 0, 0)
     this.renderer.setAnimationLoop(null)
     if (mode === 'xr' && this.xrSession) {
       const s = this.xrSession
@@ -272,6 +299,10 @@ export class Stage {
     try {
       this.palette ??= await Palette.load(this.renderer)
       const palette = this.palette
+      if (!this.instruments) {
+        this.instruments = new Instruments(palette)
+        this.anchor.add(this.instruments.root)
+      }
       if (token !== this.token) return
       this.beginCrossing(palette, game.chapter)
       const [built, texture] = await Promise.all([this.build(game), this.loadIllumination(game.chapter)])
@@ -352,6 +383,12 @@ export class Stage {
     if (!session.sheet) this.update(dt)
     else if (this.drag) this.cancelGrip()
     this.continueDrag()
+    this.continueHold(dt)
+    this.continueSqueeze()
+    this.glide(dt)
+    this.listenIn(dt)
+    if (this.current && !session.crossing) session.unwind(dt)
+    this.updateInstruments(dt)
     this.updateChoir(dt)
     session.soundscape.listen(this.listener())
     this.renderer.render(this.scene, this.camera)
@@ -407,6 +444,7 @@ export class Stage {
     const m = new THREE.Matrix4().fromArray(pose.transform.matrix)
     pointer.ray.origin.setFromMatrixPosition(m)
     pointer.ray.direction.set(0, 0, -1).transformDirection(m)
+    pointer.wrist.setFromRotationMatrix(m)
   }
 
   private readGrip(frame: XRFrame, source: XRInputSource, space: XRReferenceSpace, pointer: Pointer) {
@@ -414,6 +452,7 @@ export class Stage {
     if (!source.gripSpace) return
     const g = frame.getPose(source.gripSpace, space)
     if (g) pointer.grip = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(g.transform.matrix))
+    pointer.pinch = pointer.grip?.clone() ?? null
     if (!pointer.body) return
     pointer.body.visible = !!g
     if (!g) return
@@ -431,6 +470,7 @@ export class Stage {
     const mesh = pointer.hand!
     const matrix = new THREE.Matrix4()
     let shown = 0
+    const tips: THREE.Vector3[] = []
     JOINTS.forEach((name, i) => {
       const joint = hand.get(name)
       const pose = joint && frame.getJointPose?.(joint, space)
@@ -441,15 +481,18 @@ export class Stage {
         const r = Math.max(0.004, (pose.radius ?? 0.008) * 0.6)
         matrix.scale(new THREE.Vector3(r, r, r))
         shown++
+        const tip = new THREE.Vector3().setFromMatrixPosition(matrix)
+        if (name === 'thumb-tip') tips.push(tip)
         if (name === 'index-finger-tip') {
-          const tip = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(pose.transform.matrix))
-          const local = this.anchor.worldToLocal(tip).toArray() as V
+          tips.push(tip)
+          const local = this.anchor.worldToLocal(tip.clone()).toArray() as V
           if (source.handedness === 'left') this.fingertips.left = local
           else this.fingertips.right = local
         }
       }
       mesh.setMatrixAt(i, matrix)
     })
+    if (tips.length === 2) pointer.pinch = tips[0].clone().lerp(tips[1], 0.5)
     mesh.instanceMatrix.needsUpdate = true
     mesh.visible = shown > 0
   }
@@ -532,8 +575,9 @@ export class Stage {
       panel.mesh.quaternion.setFromRotationMatrix(m)
     }
     const v = `${session.version}`
-    attach(this.panels.console, [0, -0.434, -1.035], 0.815, playing, v)
-    attach(this.panels.folio, [0, 0, -0.955], 0.73, !!session.sheet && !this.failed, v)
+    attach(this.panels.plaque, [0, -0.4, -1.035], 0.5, playing, v)
+    this.instruments?.present(game, playing)
+    attach(this.panels.folio, this.page.clone().add(new THREE.Vector3(0, 0, -0.955)).toArray() as V, 0.73, !!session.sheet && !this.failed, v)
     const loading = (!ready && !session.crossing) || this.failed
     attach(this.panels.status, [0, 0, -1.18], 0.58, loading, `${v}|${this.failed}|${Math.floor(this.elapsed * 12)}`)
     const choosing = playing && isRoom(game.chapter) && !game.sealed
@@ -550,12 +594,18 @@ export class Stage {
     }
     if (room) room.enable('artifact', playing && !game.sealed)
     const caption = this.caption
-    const at = caption && caption.until > this.elapsed ? this.choir?.position(caption.id) : null
+    // A whisper about something already done would only confuse.
+    const stale = caption?.about != null && caption.about !== game.key()
+    const speaking = caption && !stale && caption.until > this.elapsed ? caption.says : null
+    const at = speaking?.kind === 'resident' ? this.choir?.position(speaking.id) : null
     // Beside the light, but always at a comfortable reading distance.
     const beside = at && new THREE.Vector3(...at).setLength(1.2).add(new THREE.Vector3(0, -0.21, 0))
     // Keep clear of the farewell.
     if (beside && game.chapter === Chapter.escaped) beside.x = (beside.x < 0 ? -1 : 1) * Math.max(0.74, Math.abs(beside.x))
-    attach(this.panels.caption, (beside?.toArray() ?? [0, 0, -1]) as V, 0.46, !!beside && !session.crossing, `${v}|${caption?.id}`)
+    const whisper = speaking?.kind === 'whisper'
+    const words = speaking?.kind === 'resident' ? `${speaking.id}` : speaking?.text
+    const spot = (beside?.toArray() ?? [0, 0.36, -1.1]) as V
+    attach(this.panels.caption, spot, 0.46, (!!beside || (whisper && playing)) && !session.crossing, `${v}|${words}`)
   }
 
   // MARK: Residents
@@ -614,7 +664,7 @@ export class Stage {
     if (!at) return
     const first = this.session.greet(id, at)
     this.choir!.flare(id)
-    this.caption = { id, until: this.elapsed + 3 + RESIDENTS[id].line.length * 0.05 }
+    this.caption = { says: { kind: 'resident', id }, until: this.elapsed + 3 + RESIDENTS[id].line.length * 0.05 }
     this.nextBeacon = this.elapsed + 6
     if (first && !this.reduced) this.choir!.ripple(at, 0.45)
     this.feel(null, first ? 0.6 : 0.3, 70)
@@ -646,7 +696,9 @@ export class Stage {
     const { hover } = pointer
     let target = ''
     if (this.drag?.pointer === pointer) target = this.current?.docking ? `dock-${this.current.docking}` : ''
+    else if (this.hold?.pointer === pointer) target = this.hold.kind === 'crystal' && this.hold.home ? 'dock-carrier' : ''
     else if (hover?.kind === 'light') target = `light-${hover.id}`
+    else if (hover?.kind === 'tool') target = hover.tool
     else if (hover?.kind === 'part' && this.tappable(hover.part)) target = hover.part
     else if (hover?.kind === 'panel' && hover.button?.enabled) target = `${hover.panel.name}-${hover.button.id}`
     if (target && target !== pointer.felt) this.feel(pointer, target.startsWith('dock') ? 0.5 : 0.15, target.startsWith('dock') ? 40 : 12)
@@ -706,6 +758,9 @@ export class Stage {
       source,
       ray: new THREE.Ray(),
       grip: null,
+      pinch: null,
+      wrist: new THREE.Quaternion(),
+      down: false,
       tracked: false,
       hover: null,
       press: null,
@@ -739,6 +794,8 @@ export class Stage {
     if (!p) return
     if (this.drag?.pointer === p) this.endDrag(true)
     if (this.magnify?.pointer === p) this.magnify = null
+    if (this.hold?.pointer === p) this.dropHold()
+    if (this.squeeze?.a === p || this.squeeze?.b === p) this.squeeze = null
     for (const o of [p.line, p.dot, p.hand, p.body]) if (o) this.scene.remove(o)
     this.pointers.delete(key)
   }
@@ -748,7 +805,8 @@ export class Stage {
     const raycaster = new THREE.Raycaster()
     raycaster.ray.copy(ray)
     for (const panel of this.allPanels()) {
-      if (panel === this.panels.caption || !isShown(panel.mesh)) continue
+      // Only pages and the status card can be touched. Plaques are just engraved text.
+      if ((panel !== this.panels.folio && panel !== this.panels.status) || !isShown(panel.mesh)) continue
       const hit = raycaster.intersectObject(panel.mesh, false)[0]
       if (!hit?.uv) continue
       if (!best || hit.distance < best.distance) {
@@ -759,6 +817,8 @@ export class Stage {
     if (light && (!best || light.distance < best.distance)) best = { kind: 'light', ...light }
     // A folio holds the player's attention, as a sheet does on visionOS.
     if (this.session.sheet) return best
+    const tool = this.instruments?.pick(ray)
+    if (tool && (!best || tool.distance < best.distance)) best = { kind: 'tool', ...tool }
     const part = this.current?.pick(ray)
     if (part && (!best || part.distance < best.distance)) best = { kind: 'part', ...part }
     return best
@@ -787,12 +847,14 @@ export class Stage {
 
   // Picks what the pointer rests on and draws its ray and dot to match.
   private aim(pointer: Pointer) {
-    const holding = this.drag?.pointer === pointer
+    const drag = this.drag?.pointer === pointer ? this.drag : null
+    const holding = drag != null || this.hold?.pointer === pointer
     pointer.hover = holding ? null : this.pick(pointer.ray)
     const hover = pointer.hover
     let length = 1.6
     if (hover) length = hover.distance
-    else if (holding) length = this.drag!.distance
+    else if (drag) length = drag.distance
+    else if (this.hold && 'distance' in this.hold && holding) length = this.hold.distance
     pointer.line.visible = pointer.id !== 'mouse'
     pointer.line.position.copy(pointer.ray.origin)
     pointer.line.lookAt(pointer.ray.origin.clone().sub(pointer.ray.direction))
@@ -803,21 +865,26 @@ export class Stage {
   }
 
   private cursor() {
-    if (this.drag) return 'grabbing'
+    if (this.drag || this.hold) return 'grabbing'
     const h = this.pointers.get('mouse')?.hover
+    const graspable = h?.kind === 'tool' || (h?.kind === 'panel' && !h.button && this.tossable)
+    if (graspable) return 'grab'
     const clickable = (h?.kind === 'panel' && h.button?.enabled) || h?.kind === 'light' || (h?.kind === 'part' && this.tappable(h.part))
     if (clickable) return 'pointer'
     return this.look.dragging ? 'grabbing' : 'grab'
   }
 
   private tappable(part: Part) {
-    return ['artifact', 'cradle', 'middle', 'receiver', 'journal', 'carrier', 'passage', 'model'].includes(part)
+    return ['artifact', 'prism', 'journal', 'carrier', 'passage', 'model'].includes(part)
   }
 
   private selectStart(pointer: Pointer) {
     const session = this.session
+    pointer.down = true
     pointer.hover = this.pick(pointer.ray)
     const hover = pointer.hover
+    // One hand can keep hold of the object while the other works a machine.
+    if (!this.hold && this.grasp(pointer, hover, this.drag != null && this.drag.pointer !== pointer)) return
     // A second hand stretches or compresses the object in the first hand.
     if (this.drag && this.drag.pointer !== pointer) {
       const a = this.drag.pointer.grip ?? this.drag.pointer.ray.origin
@@ -825,16 +892,307 @@ export class Stage {
       this.magnify = { pointer, distance: Math.max(0.05, a.distanceTo(b)), start: null }
       return
     }
-    if (hover?.kind === 'part' && hover.part === 'artifact' && this.current && !session.sheet && !session.busy) {
-      this.drag = { pointer, distance: hover.distance, start: hover.point.clone() }
+    const reached = this.reachesArtifact(pointer)
+    if ((reached || (hover?.kind === 'part' && hover.part === 'artifact')) && this.current && !session.sheet && !session.busy) {
+      this.drag =
+        reached || !hover
+          ? { pointer, distance: 0, start: pointer.ray.origin.clone() }
+          : { pointer, distance: hover.distance, start: hover.point.clone() }
       this.carry(false)
       this.feel(pointer, 0.45, 35)
+      return
+    }
+    // At the table your own body is what you're holding. Two hands press it smaller.
+    const other = [...this.pointers.values()].find((p) => p !== pointer && p.down)
+    if (session.game.chapter === Chapter.table && other && !session.sheet) {
+      this.dropHold()
+      this.squeeze = { a: other, b: pointer, distance: this.span(other, pointer) }
       return
     }
     pointer.press = hover
   }
 
+  private span(a: Pointer, b: Pointer) {
+    return Math.max(0.05, (a.grip ?? a.ray.origin).distanceTo(b.grip ?? b.ray.origin))
+  }
+
+  // A hand that closes right on the object takes it, wherever its ray points.
+  private reachesArtifact(pointer: Pointer) {
+    const model = this.current?.parts.get('artifact')
+    if (!pointer.pinch || !model || !isShown(model)) return false
+    return model.getWorldPosition(new THREE.Vector3()).distanceTo(pointer.pinch) < 0.06 + 0.12 * model.scale.x
+  }
+
+  // MARK: Taking hold
+
+  private get tossable() {
+    return this.session.sheet != null && this.session.sheet.kind !== 'farewell' && !this.fling
+  }
+
+  // Takes hold of whatever the hand has found. `machines` limits it to the valve and the glass.
+  private grasp(pointer: Pointer, hover: Hover | null, machines: boolean): boolean {
+    const session = this.session
+    if (session.sheet) {
+      if (!this.tossable || hover?.kind !== 'panel' || hover.panel !== this.panels.folio || hover.button) return false
+      this.hold = { pointer, kind: 'page', distance: hover.distance, start: this.reach(pointer, hover.distance), trail: new Grip([0, 0, 0], 'hand') }
+      return true
+    }
+    if (session.busy || !this.current) return false
+    const near = pointer.pinch ? this.instruments?.near(pointer.pinch) : null
+    const tool = near ?? (hover?.kind === 'tool' ? hover.tool : null)
+    if (tool === 'valve' || tool === 'glass') {
+      this.hold = { pointer, kind: 'twist', tool, twist: new Twist(), near: near != null, turned: 0, told: false }
+      this.feel(pointer, 0.4, 30)
+      return true
+    }
+    if (machines) return false
+    const part = hover?.kind === 'part' ? hover.part : null
+    if (part === 'prism') {
+      this.hold = { pointer, kind: 'crystal', distance: hover!.distance, home: false }
+      this.feel(pointer, 0.6, 60)
+      return true
+    }
+    const target = HAULED.find((t) => t === (tool ?? part))
+    // Reaching straight for the object wins over what lies behind it.
+    if (!target || (!tool && this.reachesArtifact(pointer))) return false
+    if (session.game.chapter === Chapter.table && [...this.pointers.values()].some((p) => p !== pointer && p.down)) return false
+    this.hold = { pointer, kind: 'haul', target, from: this.stance(pointer), pulled: 0 }
+    this.feel(pointer, 0.3, 25)
+    return true
+  }
+
+  // A point along the pointer's ray, in the player's space.
+  private reach(pointer: Pointer, distance: number) {
+    return this.anchor.worldToLocal(pointer.ray.at(distance, new THREE.Vector3()))
+  }
+
+  private stance(pointer: Pointer): { hand: V; pitch: number } {
+    const hand = this.anchor.worldToLocal((pointer.pinch ?? pointer.ray.origin).clone()).toArray() as V
+    return { hand, pitch: Math.asin(Math.max(-1, Math.min(1, pointer.ray.direction.y))) }
+  }
+
+  private continueHold(dt: number) {
+    const hold = this.hold
+    if (!hold) return
+    const session = this.session
+    const blocked = session.busy || (hold.kind === 'page') !== (session.sheet != null)
+    if (blocked) {
+      this.dropHold()
+      return
+    }
+    if (!hold.pointer.tracked) return
+    switch (hold.kind) {
+      case 'twist':
+        this.twist(hold)
+        break
+      case 'haul': {
+        hold.pulled = haul(hold.from, this.stance(hold.pointer))
+        if (hold.target !== 'seal') this.current?.strain(hold.target, hold.pulled)
+        if (hold.pulled < 1) break
+        this.feel(hold.pointer, 0.7, 80)
+        this.dropHold()
+        this.hauled(hold.target)
+        break
+      }
+      case 'crystal': {
+        const berth = new THREE.Vector3(...Layout.carrier)
+        hold.distance = berth.length() + (hold.distance - berth.length()) * Math.exp(-5 * dt)
+        const p = this.reach(hold.pointer, hold.distance)
+        hold.home = p.angleTo(berth) < 0.2
+        this.current?.haulCrystal((hold.home ? berth : p).toArray() as V, !this.stationary)
+        break
+      }
+      case 'page': {
+        this.page.copy(this.reach(hold.pointer, hold.distance)).sub(hold.start)
+        hold.trail.track(this.page.toArray() as V, performance.now() / 1000)
+        break
+      }
+    }
+  }
+
+  private twist(hold: Extract<Hold, { kind: 'twist' }>) {
+    const { session } = this
+    const machines = this.instruments!
+    const { pointer, tool } = hold
+    const at = machines.place(tool)
+    const turned = hold.twist.move(
+      machines.face(tool, pointer.ray, hold.near ? pointer.pinch : null),
+      pointer.source ? machines.roll(tool, pointer.wrist) : null,
+    )
+    hold.turned += turned
+    if (tool === 'glass') {
+      machines.lean = hold.turned
+      if (Math.abs(hold.turned) < OVERTURNED) return
+      this.dropHold()
+      this.feel(pointer, 0.9, 120)
+      session.act({ kind: 'gravity' })
+      return
+    }
+    const { game, valve } = session
+    const ready = game.flooded || game.watertight
+    const events = game.flooded ? valve.release(turned) : ready ? valve.turn(turned) : valve.spin(turned)
+    if (ready) hold.told = true
+    if (!ready && !hold.told && Math.abs(hold.turned) > 1) {
+      hold.told = true
+      session.say(game.inverted ? 'The wheel spins freely. The water has nowhere to stand.' : 'The wheel spins freely. Whatever comes in runs out through the drain.')
+    }
+    for (const event of events) {
+      switch (event) {
+        case 'tick':
+          session.click(at)
+          this.feel(pointer, 0.2, 10)
+          break
+        case 'skip':
+          session.thunk(at, 98)
+          machines.jolt(0.24)
+          this.feel(pointer, 1, 60)
+          break
+        case 'catch':
+          session.thunk(at, 440 + 110 * valve.pins)
+          this.feel(pointer, 0.7, 40)
+          break
+        case 'slip':
+          session.thunk(at, 146.83)
+          session.say('A pin slipped back.')
+          break
+        case 'open':
+          session.act({ kind: 'water' })
+          this.feel(pointer, 1, 200)
+          break
+      }
+    }
+  }
+
+  private hauled(target: Hauled) {
+    const session = this.session
+    switch (target) {
+      case 'seal':
+        session.sheet = { kind: 'settings' }
+        break
+      case 'journal':
+        session.openJournal()
+        break
+      case 'carrier':
+        session.inspectCrystal()
+        break
+      case 'passage':
+        session.act({ kind: 'cross' })
+        break
+      case 'model':
+        session.act(session.game.canEscape ? { kind: 'cross' } : { kind: 'shrink' })
+        break
+    }
+  }
+
+  // Lets go without finishing. Everything returns to where it was.
+  private dropHold() {
+    const hold = this.hold
+    this.hold = null
+    if (!hold) return
+    if (hold.kind === 'haul' && hold.target !== 'seal') this.current?.strain(hold.target, 0)
+    if (hold.kind === 'twist' && this.instruments) this.instruments.lean = 0
+    if (hold.kind === 'crystal') this.current?.haulCrystal(null, !this.stationary)
+    if (hold.kind === 'page') this.page.set(0, 0, 0)
+  }
+
+  private releaseHold(hold: Hold) {
+    if (hold.kind === 'crystal' && hold.home) {
+      // Seal it before letting go, so the transfer starts from the hand.
+      this.hold = null
+      this.session.act({ kind: 'serialize' })
+      this.feel(hold.pointer, 0.8, 90)
+      this.present()
+      this.current?.haulCrystal(null, true)
+      return
+    }
+    if (hold.kind === 'page') {
+      const velocity = new THREE.Vector3(...hold.trail.velocity(performance.now() / 1000))
+      const thrown = velocity.length() > 0.7
+      if (thrown || this.page.length() > 0.24) {
+        this.hold = null
+        this.fling = { velocity: thrown ? velocity : this.page.clone().setLength(1.6), age: 0 }
+        return
+      }
+    }
+    if (hold.kind === 'haul' && hold.pulled < 0.15) this.session.say('It gives a little. Keep hold and pull.')
+    this.dropHold()
+  }
+
+  // Carries a thrown page out of sight, then closes it.
+  private glide(dt: number) {
+    const fling = this.fling
+    if (!fling) return
+    fling.age += dt
+    this.page.addScaledVector(fling.velocity, dt)
+    if (fling.age < 0.35 && !this.reduced && this.session.sheet) return
+    this.fling = null
+    this.page.set(0, 0, 0)
+    if (this.session.sheet) this.session.dismiss()
+  }
+
+  private continueSqueeze() {
+    const squeeze = this.squeeze
+    if (!squeeze) return
+    if (this.session.sheet || this.session.busy) {
+      this.squeeze = null
+      return
+    }
+    const ratio = this.span(squeeze.a, squeeze.b) / squeeze.distance
+    if (ratio > 0.6 && ratio < 1.65) return
+    squeeze.distance *= ratio
+    this.session.scale(ratio < 1 ? -1 : 1)
+    this.feel(null, 0.7, 80)
+  }
+
+  // A hand cupped to an ear for a moment hears a whisper.
+  private listenIn(dt: number) {
+    let cupping = false
+    if (this.mode === 'xr' && !this.session.sheet && !this.session.busy) {
+      const inverse = this.headMatrix.clone().invert()
+      for (const p of this.pointers.values()) {
+        if (!p.grip || p.down || this.drag?.pointer === p) continue
+        if (cupped(p.grip.clone().applyMatrix4(inverse).toArray() as V)) cupping = true
+      }
+    }
+    if (!cupping) {
+      this.ear = { held: 0, heard: false }
+      return
+    }
+    this.ear.held += dt
+    if (this.ear.heard || this.ear.held < 0.6) return
+    this.ear.heard = true
+    this.whisper()
+  }
+
+  private whisper() {
+    if (this.session.sheet || this.session.busy) return
+    const text = this.session.overhear()
+    this.caption = { says: { kind: 'whisper', text }, until: this.elapsed + 4 + text.length * 0.05, about: this.session.game.key() }
+    this.session.beacon(4, [0.15, 0, 0])
+    this.feel(null, 0.3, 40)
+  }
+
+  private updateInstruments(dt: number) {
+    const lit = new Set<Tool>()
+    for (const { hover, pinch } of this.pointers.values()) {
+      if (hover?.kind === 'tool') lit.add(hover.tool)
+      const near = pinch && this.instruments?.near(pinch)
+      if (near) lit.add(near)
+    }
+    if (this.hold?.kind === 'twist') lit.add(this.hold.tool)
+    this.instruments?.update(dt, this.session.game, this.session.valve, lit, this.reduced)
+  }
+
   private selectEnd(pointer: Pointer) {
+    pointer.down = false
+    if (this.squeeze && (this.squeeze.a === pointer || this.squeeze.b === pointer)) {
+      this.squeeze = null
+      return
+    }
+    if (this.hold?.pointer === pointer) {
+      this.releaseHold(this.hold)
+      return
+    }
     if (this.magnify?.pointer === pointer) {
       this.magnify = null
       return
@@ -851,8 +1209,6 @@ export class Stage {
     if (press.kind === 'panel' && hover.kind === 'panel' && press.panel === hover.panel) {
       const button = hover.button
       if (button && button.enabled && button.id === press.button?.id) button.action()
-    } else if (press.kind === 'part' && hover.kind === 'part' && press.part === hover.part) {
-      this.tap(hover.part)
     } else if (press.kind === 'light' && hover.kind === 'light' && press.id === hover.id) {
       this.greet(hover.id)
     }
@@ -865,30 +1221,6 @@ export class Stage {
     const ray = pointer.ray.clone().applyMatrix4(this.anchor.matrixWorld.clone().invert())
     const at = tide?.meet(ray)
     if (at) tide!.hit(impact(at, 'fingertip', 0.7))
-  }
-
-  private tap(part: Part) {
-    const session = this.session
-    if (session.sheet || session.busy) return
-    switch (part) {
-      case 'cradle':
-      case 'middle':
-      case 'receiver':
-        session.act({ kind: 'tap', site: part })
-        break
-      case 'journal':
-        session.openJournal()
-        break
-      case 'carrier':
-        session.inspectCrystal()
-        break
-      case 'passage':
-        session.act({ kind: 'cross' })
-        break
-      case 'model':
-        session.act(session.game.canEscape ? { kind: 'cross' } : { kind: 'shrink' })
-        break
-    }
   }
 
   // MARK: Carrying
@@ -965,7 +1297,7 @@ export class Stage {
       el.setPointerCapture(event.pointerId)
       this.aimMouse(mouse, event)
       this.selectStart(mouse)
-      if (!this.drag && !mouse.press) this.look.dragging = true
+      if (!this.drag && !this.hold && !mouse.press) this.look.dragging = true
       this.look.moved = 0
       this.look.x = event.clientX
       this.look.y = event.clientY
@@ -973,7 +1305,7 @@ export class Stage {
     el.addEventListener('pointermove', (event) => {
       if (this.mode !== 'flat') return
       this.aimMouse(mouse, event)
-      if (this.look.dragging || (mouse.press && !this.drag)) this.lookAround(mouse, event)
+      if (this.look.dragging || (mouse.press && !this.drag && !this.hold)) this.lookAround(mouse, event)
     })
     el.addEventListener('pointerup', (event) => {
       if (this.mode !== 'flat' || event.button !== 0) return
@@ -984,7 +1316,10 @@ export class Stage {
     el.addEventListener('wheel', (event) => this.wheel(event), { passive: false })
     window.addEventListener('keydown', (event) => {
       if (this.mode !== 'flat') return
-      if (event.key === 'Escape') this.session.sheet = this.session.sheet ? null : { kind: 'settings' }
+      if (event.key.toLowerCase() === 'h' && !event.repeat) this.whisper()
+      if (event.key !== 'Escape') return
+      if (this.session.sheet) this.session.dismiss()
+      else this.session.sheet = { kind: 'settings' }
     })
   }
 

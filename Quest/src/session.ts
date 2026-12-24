@@ -1,14 +1,15 @@
 // Ported from the Session in Game/Session.swift. Progress saves in localStorage.
 import { Soundscape } from './audio'
-import { Archive, Chapter, Command, Cue, Measure } from './engine/archive'
+import { Archive, Chapter, CHARGE, Command, Cue, Measure, murmur } from './engine/archive'
 import { Beat, Choir, pitch } from './engine/choir'
+import { Valve } from './engine/hands'
 import { impact, Impact } from './engine/fluid'
 import { Layout, PassageClock } from './engine/handling'
 import { mul, V } from './engine/math'
 
 export type Sheet =
   | { kind: 'record'; index: number }
-  | { kind: 'manifest' | 'hint' | 'settings' | 'reset' | 'farewell' }
+  | { kind: 'manifest' | 'settings' | 'reset' | 'farewell' }
 
 const SAVE = 'lastIndex.passage.v1'
 const CHOIR = 'lastIndex.choir.v1'
@@ -26,7 +27,12 @@ function storage(): Storage | null {
 export class Session {
   game = new Archive()
   choir = new Choir()
+  valve = new Valve()
+  private page = 0
   private lastRing = 0
+  private charge = CHARGE
+  private nextTick = 0
+  private asked = { key: '', depth: 0 }
   started = false
   transferring = false
   crossing = false
@@ -119,7 +125,8 @@ export class Session {
 
   openJournal() {
     if (this.busy) return
-    let next = this.latest
+    // Once they're all read, the book turns its own pages.
+    let next = this.page < this.latest ? this.page + 1 : 0
     for (let i = 0; i <= this.latest; i++) {
       if (!this.game.readFragments.has(i)) {
         next = i
@@ -127,6 +134,13 @@ export class Session {
       }
     }
     this.showLog(next)
+  }
+
+  // Puts away the open page. After the last room, the farewell waits underneath.
+  dismiss() {
+    if (this._sheet?.kind === 'farewell') return
+    this.sheet = this.game.chapter === Chapter.escaped ? { kind: 'farewell' } : null
+    if (this.sound) this.soundscape.play('tick')
   }
 
   inspectCrystal() {
@@ -151,6 +165,8 @@ export class Session {
     this.started = true
     this._sheet = null
     this.notice = ''
+    this.valve = new Valve()
+    this.charge = CHARGE
     this.save()
     if (this.sound) this.soundscape.play('passage')
     this.changed()
@@ -180,6 +196,7 @@ export class Session {
   showLog(index: number) {
     if (index < 0 || index > this.latest) return
     this.game.read(index)
+    this.page = index
     this._sheet = { kind: 'record', index }
     this.save()
     if (this.sound) this.soundscape.play('tick')
@@ -200,14 +217,8 @@ export class Session {
       this.soundscape.play(response.cue, this.source(response.cue))
     }
     if (response.cue !== 'blocked') this.save()
-    clearTimeout(this.noticeTimer)
-    this.notice = response.text
-    if (this.notice) {
-      this.noticeTimer = setTimeout(() => {
-        this.notice = ''
-        this.changed()
-      }, 3400)
-    }
+    if (response.cue === 'passage') this.valve = new Valve()
+    this.announce(response.text)
     if (response.cue === 'transfer') {
       this.transferring = true
       this.transferTimer = setTimeout(
@@ -219,6 +230,59 @@ export class Session {
       )
     }
     this.changed()
+  }
+
+  // Shows a line on the plaque for a few seconds.
+  say(text: string) {
+    this.announce(text)
+    this.changed()
+  }
+
+  private announce(text: string) {
+    clearTimeout(this.noticeTimer)
+    this.notice = text
+    if (!text) return
+    this.noticeTimer = setTimeout(() => {
+      this.notice = ''
+      this.changed()
+    }, 3400)
+  }
+
+  // Runs the spring or the roof lock down. The ticking hurries as time gets short.
+  unwind(dt: number) {
+    if (this.busy || this._sheet) return
+    if (!this.game.draining) {
+      this.charge = CHARGE
+      this.nextTick = 0
+      return
+    }
+    this.charge -= dt
+    this.nextTick -= dt
+    if (this.nextTick <= 0) {
+      this.nextTick = 0.2 + 0.8 * Math.max(0, this.charge / CHARGE)
+      this.click([0, -0.25, -1.9], 1 - this.charge / CHARGE)
+    }
+    if (this.charge > 0) return
+    this.charge = CHARGE
+    this.act({ kind: 'lapse' })
+  }
+
+  // What a voice at the player's ear says. Asking again in the same spot says more.
+  overhear(): string {
+    const key = this.game.key()
+    this.asked = { key, depth: key === this.asked.key ? this.asked.depth + 1 : 0 }
+    const { depth } = this.asked
+    const whisper = this.choir.whisper(this.game)
+    return whisper && depth % 3 === 2 ? whisper : murmur(this.game, depth % 3)
+  }
+
+  // One tooth of a wheel or one tick of a spring. Higher and sharper as `strain` nears 1.
+  click(at: V, strain = 0) {
+    if (this.sound) this.soundscape.click(at, strain)
+  }
+
+  thunk(at: V, frequency: number) {
+    if (this.sound) this.soundscape.strike(frequency, at, 0.35)
   }
 
   // Greets a light. Returns true the first time, when the resident introduces themselves.
@@ -238,6 +302,12 @@ export class Session {
     this.lastRing = now
     const { chapter, measure, inverted } = this.game
     this.choir.notice(this.game, true)
+    const heard = this.game.rung.length
+    const heldOut = !this.game.tuned
+    const response = this.game.play({ kind: 'ring' })
+    if (response.text) this.announce(response.text)
+    if (heldOut && this.game.tuned && this.sound) this.soundscape.play('socket', Layout.socket('receiver'))
+    if (heldOut && (this.game.tuned || this.game.rung.length !== heard)) this.save()
     if (this.sound) this.soundscape.strike([587.33, 293.66, 146.83][measure], at, [0.45, 0.6, 0.85][measure], inverted)
     const beats = this.sing(this.choir.song(chapter, measure, inverted), place)
     this.changed()

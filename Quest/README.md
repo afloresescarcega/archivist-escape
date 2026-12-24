@@ -1,6 +1,6 @@
 # The Last Index for Meta Quest 3
 
-This folder ports the visionOS game to Quest 3 as a WebXR app. It runs in the Meta Quest Browser as a full immersive-vr session, with the same four chambers, crossings, water, writing, art and sound. It also runs on a computer screen with a mouse.
+This folder ports the visionOS game to Quest 3 as a WebXR app. It runs in the Meta Quest Browser as a full immersive-vr session, with the same four chambers, harder locks you work by hand, and the same crossings, water, writing, art and sound. It also runs on a computer screen with a mouse.
 
 The port reuses the original assets directly. Vite serves `../Game/Resources`, so the textures, baked lighting and audio are the same files the visionOS app ships. The procedural architecture is a line-for-line TypeScript port of the Swift generators. The tests check that every lit layer produces exactly the vertex counts recorded in the baked lightmaps.
 
@@ -22,30 +22,45 @@ To play without a computer, run `npm run build` and upload `dist/` to any HTTPS 
 
 ## At the table
 
-| visionOS | Quest 3 controllers | Quest 3 hands |
-| --- | --- | --- |
-| Look and pinch an object, then move your hand | Point and hold the trigger, then move | Point and pinch, then move |
-| Two-handed pinch to stretch or compress | Flick the thumbstick up or down while holding | Pinch with the other hand and stretch |
-| Tap a label, the book, the crystal or the arch | Point and pull the trigger | Point and pinch |
-| Pause → Recenter | Pause → Recenter, or hold the Meta button | Pause → Recenter |
+The rooms have no buttons or menus. You take hold of things and move them.
 
-The **−** and **+** buttons on the console also change scale. The water rooms read each index fingertip when you use hand tracking, so you can stir the surface as on visionOS. To leave, choose **Pause → Return to title** or press the Meta button.
+| To do this | With hands | With controllers |
+| --- | --- | --- |
+| Carry an object | Pinch it, near or far, and move | Point, hold the trigger and move |
+| Change its scale | Pinch with the other hand and stretch | Flick the thumbstick, or stretch with both |
+| Ring it | Shake it, or tap it while you hold it | Same |
+| Turn the valve or the hourglass | Pinch, then circle your hand or roll your wrist | Same, with the trigger |
+| Open the book, carry crystal or pause seal | Pinch and pull it toward you | Same, or tip the controller down |
+| Save a room | Carry the crystal from the arch to the brass cradle on your right | Same |
+| Cross to the next room | Pull the open arch over you | Same |
+| Put a page away | Grab it and toss it | Same |
+| Hear a clue | Cup a hand to your ear, and again for more | Hold a controller to your ear |
+
+A page of settings and the farewell still have a few controls, such as sound and **Recenter**. The seal at the near edge of the table opens the settings. To leave, choose **Return to title** there or press the Meta button.
+
+## The machines
+
+This version has harder rooms than the visionOS game. The rules are in [src/engine/archive.ts](src/engine/archive.ts) and [src/engine/hands.ts](src/engine/hands.ts).
+
+- **Listening locks.** The Scriptorium, the Meridian and the Confluence show a row of rings above the right mount. Ring the object at each of those sizes, in the order the bead runs, to open the lock. Reversed gravity reverses the phrase.
+- **The skipping valve.** The wheel in the water rooms cracks like a safe. Crank it until it skips, then turn back at once to catch the pin. Three catches in a row open the intake. Turn back too early and a pin slips. One full turn drains the room.
+- **The gravity glass.** Turn the hourglass over to reverse gravity.
+- **Charge that runs down.** The Meridian's spring and the Confluence's roof lock hold for 40 seconds. The ticking speeds up as they fade. The spring waits until you lift the weight off its plate. If you run out of time, wind it again.
 
 ## Play with it
 
 These interactions exist only in this version so far.
 
 - **Throw and catch.** Let go of an object mid-swing. It tumbles, rebounds where the fold begins and settles, and a mount that would accept it will catch it. Grab it again in flight if you're quick.
-- **Ring it.** Shake what you're holding, or tap it. Scale sets the pitch. When gravity is reversed, the sound arrives before the strike.
-- **Meet the residents.** Twenty-four people linger as small lights, six to a room. Point at one to call it closer, then select or touch it. Some are out from the start. Others wait for a scale, high water, reversed gravity or a ring. They hum so you can find them by ear, and **Clue** hints at whoever is missing.
+- **Meet the residents.** Twenty-four people linger as small lights, six to a room. Point at one to call it closer, then select or touch it. Some are out from the start. Others wait for a scale, high water, reversed gravity or a ring. They hum so you can find them by ear, and a third whisper at your ear hints at whoever is missing.
 - **Conduct them.** Ring an object and the residents you've met sing back in the order you met them. Scale changes their octave and tempo. Reversed gravity runs the song backwards. A full room ends on a chord.
-- **Stir the water.** Select open water to send out a ripple. Controllers now disturb the surface as fingertips do.
+- **Stir the water.** Select open water to send out a ripple. Controllers disturb the surface as fingertips do.
 
-Controllers tick when you find something to use, and pulse when you lift, ring or greet. The carry crystal keeps the tally of voices, and everyone you met is there at the end. They stay with you if you finish and begin again. **Start over** clears them. With **Reduce motion** on, objects don't fly and lights hold still, but ringing and singing still work.
+Controllers tick when you find something to use, and pulse when you lift, ring or greet. They click with each tooth of the valve and jump when it skips. The carry crystal keeps the tally of voices, and everyone you met is there at the end. They stay with you if you finish and begin again. **Start over** clears them. With **Reduce motion** on, objects don't fly and lights hold still, but ringing and singing still work.
 
 ## On a computer
 
-Open the page in a desktop browser without WebXR, then choose **Begin passage**. Drag to look around and click to use controls. Drag an object to carry it, scroll to resize it, let go mid-swing to throw it and click it in hand to ring it. Press Esc to pause.
+Open the page in a desktop browser without WebXR, then choose **Begin passage**. Drag empty space to look around. Drag an object to carry it, scroll to resize it, let go mid-swing to throw it and click it in hand to ring it. Drag around the valve or the hourglass to turn it, and drag the book, the arch or the seal down to pull it. Press H to listen for a clue and Esc to pause.
 
 During development, add `?emulate` to the address to run an emulated Quest 3 with Meta's [Immersive Web Emulation Runtime](https://github.com/meta-quest/immersive-web-emulation-runtime). This exercises the headset code path, including controllers and hand input, in a desktop browser. It is only included in development builds.
 
@@ -64,7 +79,7 @@ After you rebake lighting with `Scripts/bake.sh`, run `npm run lightmaps`. Brows
 
 - [src/engine](src/engine) holds the puzzle rules, writing, grip and water contact logic, ported from `Game/Engine`.
 - [src/world](src/world) builds the rooms, water and passage corridor, ported from `Game/World`. A web worker builds each room so a crossing never stalls the headset.
-- [src/ui](src/ui) draws the console, folio and labels on canvas panels in 3D, in place of the SwiftUI attachments.
+- [src/ui](src/ui) draws the plaque, folio and labels on canvas panels in 3D, in place of the SwiftUI attachments.
 - [src/stage.ts](src/stage.ts) runs the WebXR session, recentering, controller, hand and mouse input, and room handoff.
 - [src/main.ts](src/main.ts) is the title page that the Quest Browser shows before the immersive session.
 
@@ -72,5 +87,5 @@ After you rebake lighting with `Scripts/bake.sh`, run `npm run lightmaps`. Brows
 
 - On visionOS, gaze targets objects. On Quest, a controller or hand ray does the targeting.
 - Audio is spatialized with Web Audio HRTF panning, without RealityKit's room reverb.
-- The console and folio are canvas textures instead of SwiftUI views. Their text uses the headset's serif and sans-serif system fonts.
+- A plaque of engraved text replaces the console. It and the folio are canvas textures instead of SwiftUI views. Their text uses the headset's serif and sans-serif system fonts.
 - Progress saves in the browser's local storage for the site you play from.

@@ -49,16 +49,33 @@ export const reflected = (m: Measure) => (2 - m) as Measure
 export const measureLabel = (m: Measure) => ['¼×', '1×', '4×'][m]
 export const factor = (m: Measure) => [0.47, 1, 1.65][m]
 
+// Some locks listen. Ring the object at these scales, in order, to open them.
+export const phrase = (c: Chapter): Measure[] => {
+  switch (c) {
+    case Chapter.scriptorium:
+      return [Measure.large, Measure.small, Measure.trueSize]
+    case Chapter.meridian:
+      return [Measure.trueSize, Measure.small, Measure.large, Measure.small]
+    case Chapter.confluence:
+      return [Measure.small, Measure.large, Measure.trueSize, Measure.large]
+    default:
+      return []
+  }
+}
+
+// How long a wound spring or a charged lock holds, in seconds.
+export const CHARGE = 40
+
 export type Site = 'cradle' | 'hand' | 'middle' | 'receiver'
 
 export type Command =
   | { kind: 'tap'; site: Site }
   | { kind: 'resize'; size: Measure }
-  | { kind: 'water' | 'gravity' | 'serialize' | 'cross' | 'shrink' | 'grow' | 'restart' }
+  | { kind: 'water' | 'gravity' | 'serialize' | 'cross' | 'shrink' | 'grow' | 'restart' | 'ring' | 'lapse' }
 
 export const tap = (site: Site): Command => ({ kind: 'tap', site })
 export const resize = (size: Measure): Command => ({ kind: 'resize', size })
-export const simple = (kind: 'water' | 'gravity' | 'serialize' | 'cross' | 'shrink' | 'grow' | 'restart'): Command => ({
+export const simple = (kind: 'water' | 'gravity' | 'serialize' | 'cross' | 'shrink' | 'grow' | 'restart' | 'ring' | 'lapse'): Command => ({
   kind,
 })
 
@@ -106,6 +123,8 @@ export interface ArchiveData {
   sealed: boolean
   bodyStep: number
   readFragments: number[]
+  rung: Measure[]
+  tuned: boolean
 }
 
 export class Archive {
@@ -118,9 +137,12 @@ export class Archive {
   sealed = false
   bodyStep = 0
   readFragments = new Set<number>()
+  rung: Measure[] = [] // The notes the lock has accepted so far.
+  tuned = false
 
   constructor(chapter: Chapter = Chapter.scriptorium) {
     this.chapter = chapter
+    this.tuned = phrase(chapter).length === 0
     this.inverted = chapter === Chapter.meridian
   }
 
@@ -141,6 +163,8 @@ export class Archive {
       sealed: this.sealed,
       bodyStep: this.bodyStep,
       readFragments: [...this.readFragments].sort((a, b) => a - b),
+      rung: this.rung.slice(),
+      tuned: this.tuned,
     }
   }
 
@@ -161,6 +185,12 @@ export class Archive {
     a.sealed = !!data.sealed
     a.bodyStep = data.bodyStep
     a.readFragments = new Set((data.readFragments ?? []).filter((n) => Number.isInteger(n)))
+    // Saves from before the locks learned to listen have neither field.
+    a.tuned ||= !!data.tuned
+    if (!a.tuned && Array.isArray(data.rung)) {
+      const expected = a.expected
+      if (data.rung.length < expected.length && data.rung.every((m, i) => m === expected[i])) a.rung = data.rung.slice()
+    }
     return a
   }
 
@@ -189,6 +219,22 @@ export class Archive {
   // Only a seated object crosses the fold. Its scale on the hand side is conserved.
   get apparent(): Measure {
     return this.site === 'receiver' && this.inverted ? reflected(this.measure) : this.measure
+  }
+
+  // Upside down, sound runs backwards, and so does the lock's phrase.
+  get expected(): Measure[] {
+    const notes = phrase(this.chapter)
+    return this.inverted ? notes.reverse() : notes
+  }
+
+  // The intake can only hold water behind a plugged drain.
+  get watertight() {
+    return !this.inverted && this.site === 'middle' && this.measure === Measure.small
+  }
+
+  // The spring unwinds once the weight comes off. The roof lock starts leaking at once.
+  get draining() {
+    return isRoom(this.chapter) && this.primed && !this.sealed && !this.solved && this.site !== 'middle'
   }
 
   get solved(): boolean {
@@ -231,6 +277,12 @@ export class Archive {
         return this.reverse()
       case 'water':
         return this.valve()
+      case 'ring':
+        return this.ring()
+      case 'lapse':
+        if (!this.draining) return respond('blocked')
+        this.primed = false
+        return respond('socket', this.chapter === Chapter.meridian ? 'The spring has run down.' : 'The roof lock lost its charge.')
       case 'serialize':
         if (!this.solved) return respond('blocked', this.objective)
         this.sealed = true
@@ -238,6 +290,22 @@ export class Archive {
       default:
         return respond('blocked')
     }
+  }
+
+  private ring(): Response {
+    if (this.site !== 'hand') return respond('blocked')
+    const last = this.rung[this.rung.length - 1]
+    // A long shake is still one note.
+    if (this.tuned || last === this.measure) return respond('tick')
+    const expected = this.expected
+    const heard = [...this.rung, this.measure]
+    // A wrong note keeps whatever ending still fits the start of the phrase.
+    while (heard.some((m, i) => m !== expected[i])) heard.shift()
+    this.rung = heard
+    if (heard.length < expected.length) return respond('tick')
+    this.rung = []
+    this.tuned = true
+    return respond('socket', 'The lock heard its own name. It’s open.')
   }
 
   private begin(next: Chapter) {
@@ -303,6 +371,7 @@ export class Archive {
   }
 
   private fitReceiver(): Response {
+    if (!this.tuned) return respond('blocked', 'The lock is listening. It shows you the sizes it wants to hear.')
     if (this.chapter === Chapter.scriptorium && this.measure !== Measure.small) {
       return respond('blocked', 'The prism catches on the rim. Try a smaller scale.')
     }
@@ -322,7 +391,7 @@ export class Archive {
       this.flooded = false
       return respond('water')
     }
-    if (this.inverted || this.site !== 'middle' || this.measure !== Measure.small) {
+    if (!this.watertight) {
       return respond('blocked', 'Water escapes through the open floor drain.')
     }
     this.flooded = true
@@ -335,20 +404,17 @@ export class Archive {
   private reverse(): Response {
     if (!usesGravity(this.chapter)) return respond('blocked')
     this.inverted = !this.inverted
+    this.rung = []
     if (this.chapter === Chapter.confluence) {
       // The roof turbine only latches on the rising tide with the lantern in place.
       this.primed = this.inverted && this.flooded && this.site === 'receiver' && this.apparent === Measure.large
-      if (this.primed) return respond('gravity', 'Roof lock charged. Water is shorting its contacts.')
+      if (this.primed) return respond('gravity', 'Roof lock charged. Water is bleeding it away.')
     }
     return respond('gravity')
   }
 
   get objective(): string {
     return objective(this)
-  }
-
-  get hint(): string {
-    return hint(this)
   }
 }
 
@@ -419,63 +485,96 @@ export const operatorNote = (c: Chapter) =>
   ][c]
 
 function objective(a: Archive): string {
-  if (a.sealed) return 'Stored in the carry crystal. The passage is open.'
-  if (a.solved) return `Life support online. Serialize the surviving ${chapterInfo.archive(a.chapter).toLowerCase()}.`
+  if (a.sealed) return 'The arch is open. Take hold of it and pull it over you.'
+  if (a.solved) return `Life support online. The crystal in the arch is loose. Bring the ${chapterInfo.archive(a.chapter).toLowerCase()} home.`
   return roomObjective(a)
 }
 
 function roomObjective(a: Archive): string {
   switch (a.chapter) {
     case Chapter.scriptorium:
-      return a.site === 'hand'
-        ? 'Shrink with −, then drag the prism to the needle eye.'
-        : 'Point at the left prism and hold the trigger. Move to carry it.'
+      if (!a.tuned) return a.site === 'hand' ? 'The needle eye is listening. Shake what you’re holding.' : 'Take the prism in your hand.'
+      return 'The needle eye is open, and narrow.'
     case Chapter.cistern:
-      if (!a.flooded) return 'Seal the drain so the chamber can flood.'
-      return a.site === 'receiver'
-        ? 'The bell floats too low to reach the contact.'
-        : 'Raise the lift basin’s contact with the tide bell.'
+      if (!a.flooded) return a.watertight ? 'The wheel skips a tooth. Catch it as it skips.' : 'This room was built to float.'
+      return a.site === 'receiver' ? 'The bell floats too low to reach the contact.' : 'Raise the contact in the lift basin.'
     case Chapter.meridian:
-      if (!a.primed) return 'Wind the floor spring with the plumb weight.'
-      return a.site === 'receiver' ? 'Strike the overhead bell through the fold.' : 'Pass the weight through the bell cage.'
+      if (a.site === 'receiver') return a.primed ? 'The bell is overhead. The weight isn’t falling that way.' : 'The bell has no spring behind it.'
+      if (a.primed) return a.draining ? 'The spring is running down.' : 'The spring is wound. It runs when the weight comes off.'
+      return a.tuned ? 'The bell needs a wound spring.' : 'The bell cage is listening.'
     case Chapter.confluence:
-      if (a.primed) return 'Dry the charged contacts without reversing gravity.'
-      if (!a.flooded) return 'The roof lock needs a rising tide.'
-      return 'Carry the lantern up to the roof lock on the tide.'
+      if (a.primed) return 'The lock is charged and wet. It won’t stay charged.'
+      if (!a.tuned) return 'The roof lock is listening.'
+      return a.flooded ? 'The lantern wants to be up there while the tide is.' : 'The roof lock needs a rising tide.'
     case Chapter.table:
       return [
         'The same kettle mark. All four rooms are on your table.',
         'Your crystal fits the little door. You’re still too tall.',
-        'The door fits. Take their records through.',
+        'The door fits. Pull it over you.',
       ][a.bodyStep]
     case Chapter.escaped:
       return 'Four archives carried. No living signal.'
   }
 }
 
-function hint(a: Archive): string {
-  if (a.sealed) return 'Point at the open arch and pull the trigger, or choose Cross passage.'
-  if (a.solved) return 'Serialize this archive to open the passage.'
+// What a voice at your ear says. Keep listening and it says more.
+export function murmur(a: Archive, depth: number): string {
+  return depth === 0 ? nudge(a) : hint(a)
+}
+
+function nudge(a: Archive): string {
+  if (a.sealed || a.solved) return hint(a)
+  if (!a.tuned && a.site === 'hand') {
+    return a.inverted
+      ? 'Watch which way the bead runs along the rings. Up here, everything is said backwards.'
+      : 'Big things speak low. Little things speak high. Watch the bead run along the rings.'
+  }
   switch (a.chapter) {
     case Chapter.scriptorium:
-      return 'Lift the prism. Use minus to select ¼×. Drag it to the right ring and release when the rim turns green.'
+      return a.tuned ? 'Threads go through needles. Ropes don’t.' : 'Pick it up. You can’t hurt it.'
     case Chapter.cistern:
-      return a.flooded
-        ? 'Lift the bell back out. At 4× it displaces enough water in the basin on the right.'
-        : 'Lift the bell, shrink it to ¼× and set it in the center drain. Then flood the chamber.'
+      if (a.watertight) return 'You’ll feel it in your fingers. The wheel jumps, and that’s your moment.'
+      return a.flooded ? 'A big bell sits deep and lifts everything else.' : 'A bath doesn’t fill with the plug out.'
     case Chapter.meridian:
-      if (a.inverted) return 'Turn gravity down. A weight can only press on the floor when it falls toward it.'
-      return a.primed
-        ? 'Lift the weight and shrink it to ¼×. Set it in the right cage. Reverse gravity to flip its scale to 4×.'
-        : 'Set a 4× weight on the center plate. The spring will stay wound when you lift it.'
+      if (a.primed) return 'Hear it ticking? Know what you’ll do before you lift the weight.'
+      return a.inverted ? 'Nothing presses on a floor it’s falling away from.' : 'That plate wants something heavier.'
     case Chapter.confluence:
-      if (a.primed) return 'Drain the chamber while gravity still points up.'
-      if (a.inverted) return 'Restore downward gravity so the lantern can enter the floor sockets.'
+      if (a.primed) return 'Quick, let the water go.'
+      return a.flooded ? 'Ride it up before you turn the world over.' : 'You’ve filled a room before.'
+    default:
+      return hint(a)
+  }
+}
+
+function hint(a: Archive): string {
+  if (a.sealed) return 'Grip the open arch and draw your hand toward you.'
+  if (a.solved) return 'Grip the crystal in the arch and carry it to the brass cradle on your right.'
+  if (!a.tuned && a.site === 'hand') {
+    const names = a.expected.map((m) => ['small', 'middling', 'large'][m])
+    return `Shake it once at each size: ${names.join(', then ')}. Stretch it between two hands to change it.`
+  }
+  switch (a.chapter) {
+    case Chapter.scriptorium:
+      return a.tuned ? 'Squeeze the prism to its smallest, then let go of it over the ring on the right.' : 'Lift the prism from the left.'
+    case Chapter.cistern:
+      if (a.watertight) return 'Crank the wheel. When it skips, turn back at once. Do that three times running.'
       return a.flooded
-        ? 'Move the ¼× lantern into the right lock. Invert gravity while the water is still high.'
-        : 'Use the ¼× lantern to plug the center drain and flood the room, as in the cistern.'
+        ? 'Lift the bell back out, stretch it as large as it goes and set it in the basin on the right.'
+        : 'Squeeze the bell to its smallest and set it in the center drain. Then try the wheel.'
+    case Chapter.meridian:
+      if (a.inverted) return 'Turn the hourglass over. A weight can only press on the floor when it falls toward it.'
+      if (!a.tuned) return 'Take the weight in your hand. The cage wants to hear it.'
+      return a.primed
+        ? 'Lift the weight, squeeze it small, cage it on the right and turn the glass over. All before the ticking stops.'
+        : 'Stretch the weight as large as it goes and set it on the center plate.'
+    case Chapter.confluence:
+      if (a.primed) return 'Give the wheel one full turn to drain the room.'
+      if (a.inverted) return 'Turn the hourglass back. The lantern can’t go into the floor sockets from the ceiling.'
+      if (!a.tuned && a.site !== 'middle') return 'Take the lantern in your hand. The roof lock wants to hear it.'
+      if (a.flooded) return 'Set the small lantern in the lock on the right. Turn the glass over while the water’s still high.'
+      return a.watertight ? 'Crank the wheel, and turn back each time it skips.' : 'Plug the center drain with the small lantern and work the wheel.'
     case Chapter.table:
-      return 'The scale dial is linked to your body. Shrink twice to fit through the model’s door.'
+      return a.canEscape ? 'Pull the little door over you.' : 'Take hold of the little model and pull. Or press your two hands together.'
     case Chapter.escaped:
       return 'The records are yours to keep.'
   }
