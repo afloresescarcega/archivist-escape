@@ -113,6 +113,7 @@ export class Stage {
   private drag: Drag | null = null
   private magnify: { pointer: Pointer; distance: number; start: number | null } | null = null
   private mode: 'xr' | 'flat' | null = null
+  private gazes = false // Pinches follow the eyes, as on Vision Pro, and tracked hands only pose.
   private xrSession: XRSession | null = null
   private alignPending = true
   private recenter = 0
@@ -212,6 +213,7 @@ export class Stage {
 
   async enter(mode: 'xr' | 'flat') {
     this.mode = mode
+    this.gazes = false
     this.alignPending = true
     this.recenter = this.session.recenter
     this.lastTime = null
@@ -223,7 +225,12 @@ export class Stage {
         optionalFeatures: ['hand-tracking'],
       })
       this.xrSession = session
-      session.addEventListener('selectstart', (e) => this.selectStart(this.pointerFor(e.inputSource)))
+      session.addEventListener('selectstart', (e) => {
+        const pointer = this.pointerFor(e.inputSource)
+        // On Vision Pro a pinch's pointer is born with this event, so no frame has read its aim yet.
+        this.readSource(e.frame, e.inputSource, pointer)
+        this.selectStart(pointer)
+      })
       session.addEventListener('selectend', (e) => this.selectEnd(this.pointerFor(e.inputSource)))
       session.addEventListener('inputsourceschange', (e) => {
         for (const source of e.removed) this.removePointer(this.keyFor(source))
@@ -491,6 +498,14 @@ export class Stage {
       this.alignPending = false
     }
     this.head.copy(this.anchor.worldToLocal(world.clone()))
+  }
+
+  private readSource(frame: XRFrame, source: XRInputSource, pointer: Pointer) {
+    const space = this.renderer.xr.getReferenceSpace()
+    if (!space) return
+    if (source.targetRayMode === 'transient-pointer') this.gazes = true
+    this.readRay(frame, source, space, pointer)
+    this.readGrip(frame, source, space, pointer)
   }
 
   private readRay(frame: XRFrame, source: XRInputSource, space: XRReferenceSpace, pointer: Pointer) {
@@ -907,18 +922,21 @@ export class Stage {
   private aim(pointer: Pointer) {
     const drag = this.drag?.pointer === pointer ? this.drag : null
     const holding = drag != null || this.hold?.pointer === pointer
-    pointer.hover = holding ? null : this.pick(pointer.ray)
+    // Where the eyes choose the target, a hand's own ray would point at the wrong thing.
+    const posing = this.gazes && pointer.source?.hand != null
+    pointer.hover = holding || posing ? null : this.pick(pointer.ray)
     const hover = pointer.hover
     let length = 1.6
     if (hover) length = hover.distance
     else if (drag) length = drag.distance
     else if (this.hold && 'distance' in this.hold && holding) length = this.hold.distance
-    pointer.line.visible = pointer.id !== 'mouse'
+    const drawn = pointer.id !== 'mouse' && !posing && pointer.source?.targetRayMode !== 'transient-pointer'
+    pointer.line.visible = drawn
     pointer.line.position.copy(pointer.ray.origin)
     pointer.line.lookAt(pointer.ray.origin.clone().sub(pointer.ray.direction))
     pointer.line.scale.set(1, 1, length)
     ;(pointer.line.material as THREE.LineBasicMaterial).opacity = hover || holding ? 0.85 : 0.35
-    pointer.dot.visible = !!hover && pointer.id !== 'mouse'
+    pointer.dot.visible = !!hover && drawn
     if (hover) pointer.dot.position.copy(hover.point)
   }
 
@@ -1081,7 +1099,8 @@ export class Stage {
     const at = machines.place(tool)
     const turned = hold.twist.move(
       machines.face(tool, pointer.ray, hold.near ? pointer.pinch : null),
-      pointer.source ? machines.roll(tool, pointer.wrist) : null,
+      // A gaze ray's tilt isn't a wrist's, so there only circling turns things.
+      pointer.source && pointer.source.targetRayMode !== 'transient-pointer' ? machines.roll(tool, pointer.wrist) : null,
     )
     hold.turned += turned
     if (tool === 'glass') {
