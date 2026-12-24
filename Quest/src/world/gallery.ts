@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { Archive, Chapter, Command, factor, Site, usesWater } from '../engine/archive'
 import { Grip, Layout, Toss } from '../engine/handling'
-import { add, FRONT, mul, RIGHT, sub, TAU, turn, UP, V } from '../engine/math'
+import { add, FRONT, length, mul, RIGHT, sub, TAU, turn, UP, V } from '../engine/math'
 import { Part, receivesLightmap, travelsWithPlayer } from './blueprint'
 import { BuiltLayer, BuiltRoom } from './build'
 import { Palette } from './palette'
@@ -48,6 +48,8 @@ export class Gallery {
   private drift = 0
   private millAngle = 0
   private transferTime: number | null = null
+  private transferFrom: V = Layout.arch
+  private crystal: V | null = null
   private tween: Tween | null = null
   private readonly materials = new Map<string, THREE.Material>()
 
@@ -111,14 +113,41 @@ export class Gallery {
     target('artifact', [0.296, 0.342, 0.285])
     target('journal', [0.291, 0.224, 0.104])
     target('carrier', [0.233, 0.337, 0.19])
-    for (const site of ['cradle', 'middle', 'receiver'] as const) {
-      target(site, [0.435, 0.32, 0.4], add(Layout.socket(site), mul(UP, 0.019)))
-    }
+    target('prism', [0.75, 1, 0.6])
     target('passage', [1.69, 1.88, 0.12])
     target('model', [0.178, 0.18, 0.093], add(Layout.table, [0, 0.095, 0.315]))
   }
 
   targetsEnabled = true
+
+  // Life support frees the crystal in the arch.
+  get loose() {
+    return this.game.solved && !this.game.sealed
+  }
+
+  // Follows a hand that has hold of the crystal. Null lets it drift back to the arch.
+  haulCrystal(at: V | null, animated: boolean) {
+    this.crystal = at
+    if (!animated) this.moveCrystal(at ?? Layout.arch, 1)
+  }
+
+  private moveCrystal(to: V, f: number) {
+    const prism = this.parts.get('prism')
+    if (!prism) return
+    prism.position.lerp(new THREE.Vector3(...to), f)
+    // It shrinks as it comes, from a landmark to something you can carry.
+    const near = length(Layout.carrier)
+    const away = Math.min(1, Math.max(0, (prism.position.length() - near) / (length(Layout.arch) - near)))
+    prism.scale.setScalar(Layout.cargoScale + (1 - Layout.cargoScale) * away)
+  }
+
+  // Shows how far something has been hauled, from 0 to 1.
+  strain(part: Part, amount: number) {
+    const model = this.parts.get(part)
+    if (!model) return
+    if (part === 'model') model.position.y = 0.045 * amount
+    else model.scale.setScalar(1 + (part === 'passage' ? 0.45 : 0.25) * amount)
+  }
 
   // Ray test against the trigger boxes, in each part's own space.
   pick(ray: THREE.Ray): { part: Part; distance: number; point: THREE.Vector3 } | null {
@@ -129,7 +158,7 @@ export class Gallery {
     const hit = new THREE.Vector3()
     for (const t of this.targets) {
       const model = this.parts.get(t.part)!
-      if (!isShown(model)) continue
+      if (!isShown(model) || (t.part === 'prism' && !this.loose)) continue
       model.updateWorldMatrix(true, false)
       inverse.copy(model.matrixWorld).invert()
       local.copy(ray).applyMatrix4(inverse)
@@ -149,7 +178,10 @@ export class Gallery {
       this.syncTable(state.bodyStep)
       return
     }
-    if (state.sealed && !old.sealed && animated) this.transferTime = 0
+    if (state.sealed && !old.sealed && animated) {
+      this.transferTime = 0
+      this.transferFrom = (this.parts.get('prism')?.position.toArray() as V) ?? Layout.arch
+    }
     else if (!animated) this.transferTime = null
     const transferring = this.transferTime != null
     this.enable('stream', transferring)
@@ -276,7 +308,9 @@ export class Gallery {
       const prism = part('prism')
       if (prism) {
         prism.quaternion.copy(qturn(t * 0.16))
-        prism.position.y = Layout.arch[1] + 0.029 * Math.sin(t * 0.97)
+        // Once it's loose it bobs harder, asking to be taken.
+        const bob = (this.loose ? 0.075 : 0.029) * Math.sin(t * (this.loose ? 2.1 : 0.97))
+        this.moveCrystal(this.crystal ?? add(Layout.arch, mul(UP, bob)), 1 - Math.exp(-(this.crystal ? 18 : 5) * step))
       }
     }
     const journal = part('journal')
@@ -291,15 +325,18 @@ export class Gallery {
   }
 
   private serialize(time: number) {
+    const from = this.transferFrom
+    const span = length(sub(Layout.carrier, from))
+    const start = Math.min(1, span / 2) * (1 - Layout.cargoScale) + Layout.cargoScale
     const phase = Math.min(1, time / 1.84)
     const eased = phase * phase * (3 - 2 * phase)
-    const offset = add(mul(sub(Layout.carrier, Layout.arch), eased), mul(UP, 0.48 * Math.sin(phase * Math.PI)))
+    const offset = add(mul(sub(Layout.carrier, from), eased), mul(UP, Math.min(0.48, span * 0.2) * Math.sin(phase * Math.PI)))
     this.parts.get('stream')?.quaternion.copy(qturn(phase * TAU))
     for (const p of ['stream', 'prism'] as Part[]) {
       const m = this.parts.get(p)
       if (!m) continue
-      m.position.set(...add(Layout.arch, offset))
-      m.scale.setScalar(1 + (Layout.cargoScale - 1) * eased)
+      m.position.set(...add(from, offset))
+      m.scale.setScalar(start + (Layout.cargoScale - start) * eased)
     }
     if (phase >= 0.5) this.enable('passage', true)
     if (phase >= 1) {

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { Archive, Chapter, CHAPTERS, Command, FRAGMENTS, isRoom, Measure, resize, simple, tap } from '../src/engine/archive'
+import { Archive, Chapter, CHAPTERS, Command, FRAGMENTS, isRoom, Measure, murmur, phrase, resize, simple, tap } from '../src/engine/archive'
 
 // Ported from Tests/ArchiveTests.swift.
 const lift = tap('cradle')
@@ -9,11 +9,14 @@ const small = resize(Measure.small)
 const large = resize(Measure.large)
 const water = simple('water')
 const gravity = simple('gravity')
+const ring = simple('ring')
+const play = (notes: Measure[]) => notes.flatMap((m) => [resize(m), ring])
+const backwards = (c: Chapter) => play(phrase(c).reverse())
 const solutions: Command[][] = [
-  [lift, small, fit],
+  [lift, ...play(phrase(Chapter.scriptorium)), small, fit],
   [lift, small, center, water, center, large, fit],
-  [gravity, lift, large, center, center, small, fit, gravity],
-  [lift, small, center, water, center, fit, gravity, water],
+  [lift, ...backwards(Chapter.meridian), gravity, large, center, center, small, fit, gravity],
+  [lift, ...play(phrase(Chapter.confluence)), small, center, water, center, fit, gravity, water],
 ]
 
 test('from first pinch to escape', () => {
@@ -52,7 +55,7 @@ test('from first pinch to escape', () => {
 
 test('inverse scale and tide are coupled', () => {
   const game = new Archive(Chapter.confluence)
-  for (const command of [lift, small, fit, gravity]) game.play(command)
+  for (const command of [lift, ...play(phrase(Chapter.confluence)), small, fit, gravity]) game.play(command)
   expect(game.apparent).toBe(Measure.large)
   expect(game.measure).toBe(Measure.small)
   expect(game.primed).toBe(false)
@@ -67,7 +70,7 @@ test('inverse scale and tide are coupled', () => {
 })
 
 test('no soft locks', () => {
-  const actions: Command[] = [water, gravity, lift, center, fit, tap('hand'), large, small, resize(Measure.trueSize)]
+  const actions: Command[] = [water, gravity, lift, center, fit, tap('hand'), large, small, resize(Measure.trueSize), ring, simple('lapse')]
   for (const chapter of CHAPTERS.filter(isRoom)) {
     const queue = [new Archive(chapter)]
     const index = new Map([[queue[0].key(), 0]])
@@ -108,4 +111,52 @@ test('saved games round-trip and reject damage', () => {
   for (const chapter of ['table', 'toString', 'constructor', -1, 6, 2.5, '2'] as unknown[]) {
     expect(Archive.fromJSON({ ...game.toJSON(), chapter: chapter as Chapter })).toBeNull()
   }
+})
+
+test('listening locks need their phrase, backwards when gravity is', () => {
+  const game = new Archive(Chapter.scriptorium)
+  game.play(lift)
+  game.play(small)
+  expect(game.play(fit).cue).toBe('blocked')
+  // A wrong note only costs what no longer fits, and a long shake is one note.
+  for (const c of play([Measure.large, Measure.small, Measure.large])) game.play(c)
+  game.play(ring)
+  expect(game.rung).toEqual([Measure.large])
+  expect(Archive.fromJSON(JSON.parse(JSON.stringify(game)))!.equals(game)).toBe(true)
+  for (const c of play([Measure.small, Measure.trueSize])) game.play(c)
+  expect(game.tuned).toBe(true)
+  for (const chapter of [Chapter.meridian, Chapter.confluence]) {
+    const notes = phrase(chapter)
+    expect(notes).not.toEqual(notes.slice().reverse())
+    const forward = new Archive(chapter)
+    forward.inverted = true
+    forward.play(lift)
+    for (const c of play(notes)) forward.play(c)
+    expect(forward.tuned).toBe(false)
+    for (const c of play(notes.slice().reverse())) forward.play(c)
+    expect(forward.tuned).toBe(true)
+  }
+})
+
+test('a wound spring runs down only once the weight is off', () => {
+  const game = new Archive(Chapter.meridian)
+  for (const c of [lift, ...backwards(Chapter.meridian), gravity, large, center]) game.play(c)
+  expect(game.primed).toBe(true)
+  expect(game.draining).toBe(false)
+  game.play(center)
+  expect(game.draining).toBe(true)
+  game.play(simple('lapse'))
+  expect(game.primed).toBe(false)
+  for (const c of [center, center, small, fit, gravity]) game.play(c)
+  expect(game.solved).toBe(true)
+  expect(game.play(simple('lapse')).cue).toBe('blocked')
+  expect(game.solved).toBe(true)
+})
+
+test('older saves load, and a voice always has something to say', () => {
+  const { rung, tuned, ...old } = new Archive(Chapter.meridian).toJSON()
+  expect([rung, tuned]).toEqual([[], false])
+  expect(Archive.fromJSON(old as never)!.tuned).toBe(false)
+  expect(Archive.fromJSON({ ...old, rung: [9 as Measure], tuned: false })!.rung).toEqual([])
+  for (const chapter of CHAPTERS) for (const depth of [0, 1]) expect(murmur(new Archive(chapter), depth)).not.toBe('')
 })

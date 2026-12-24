@@ -227,6 +227,19 @@ export class Soundscape {
     this.release(out, 3)
   }
 
+  // A dry mechanical click.
+  click(at: V, strain: number) {
+    if (!this.enabled) return
+    const t = this.context.currentTime + 0.005
+    const out = this.placed(at, this.master)
+    const envelope = new GainNode(this.context, { gain: 0 })
+    envelope.gain.setValueAtTime(0.3 + 0.2 * strain, t)
+    envelope.gain.exponentialRampToValueAtTime(0.0001, t + 0.05)
+    this.oscillate('square', 900 + 900 * strain, t, t + 0.06, envelope)
+    envelope.connect(out)
+    this.release(out, 0.2)
+  }
+
   // One resident humming: two reeds a hair apart, softened, with a slow vibrato.
   hum(frequency: number, at: V, level = 1, delay = 0, destination: AudioNode = this.master) {
     if (!this.enabled) return
