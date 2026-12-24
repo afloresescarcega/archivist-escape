@@ -165,7 +165,8 @@ export class ChoirView {
   }
 
   // Generous at a distance, so a far light is as easy to point at as a near one.
-  pick(ray: THREE.Ray): { id: number; distance: number; point: THREE.Vector3 } | null {
+  // A gaze is less exact than a hand, so it gets more room.
+  pick(ray: THREE.Ray, gazing = false): { id: number; distance: number; point: THREE.Vector3 } | null {
     if (!this.root.visible) return null
     let best: { id: number; distance: number; point: THREE.Vector3 } | null = null
     const center = new THREE.Vector3()
@@ -173,7 +174,7 @@ export class ChoirView {
       light.group.getWorldPosition(center)
       const distance = center.distanceTo(ray.origin)
       if (center.clone().sub(ray.origin).dot(ray.direction) <= 0) continue
-      if (ray.distanceToPoint(center) > Math.max(0.06, distance * 0.05)) continue
+      if (ray.distanceToPoint(center) > Math.max(0.06, distance * (gazing ? 0.08 : 0.05))) continue
       if (!best || distance < best.distance) best = { id: light.id, distance, point: center.clone() }
     }
     return best

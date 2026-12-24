@@ -25,7 +25,8 @@ export function drawPlaque(p: Painter, session: Session): number {
   const W = PLAQUE_WIDTH
   const message = session.transferring ? 'Hold still. The crystal is writing.' : session.notice || game.objective
   const lines = p.wrap(message, W - 60, 23, 'serif', 500)
-  const H = 48 + lines.length * 30 + 20
+  const tally = session.choir.tally(game)
+  const H = 48 + lines.length * 30 + 20 + (tally ? 24 : 0)
   p.enamel(1, 1, W - 2, H - 2, 24)
   p.inscription(chapterInfo.title(game.chapter), 30, 32, 13)
   for (let i = 0; i < 4; i++) {
@@ -40,6 +41,7 @@ export function drawPlaque(p: Painter, session: Session): number {
     align: 'center',
     color: session.notice ? COLORS.gold : COLORS.parchment,
   })
+  if (tally) p.text(tally, W / 2, H - 26, { size: 17, weight: 500, color: COLORS.tide, align: 'center' })
   return H
 }
 
