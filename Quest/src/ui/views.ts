@@ -9,6 +9,7 @@ import {
   Site,
 } from '../engine/archive'
 import { RESIDENTS, residentsOf } from '../engine/choir'
+import { Sighting, SIGHTINGS, sightingsIn } from '../engine/vigil'
 import { Session } from '../session'
 import { COLORS, Icon, Painter } from './panel'
 
@@ -161,8 +162,9 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
             p.diamond(pad + 9, top + 12, 18, saved, saved ? COLORS.tide : COLORS.gold)
             p.inscription(chapterInfo.archive(room), pad + 40, top + 10, 16)
             const heard = session.choir.count(room)
-            const voices = `${heard} / ${residentsOf(room).length} voices`
-            p.text(voices, W - pad, top + 10, { size: 16, color: COLORS.gold, align: 'right', alpha: heard > 0 ? 1 : 0.5 })
+            const sights = session.vigil.count(room)
+            const tally = `${heard} / ${residentsOf(room).length} voices   ${sights} / ${sightingsIn(room).length} sights`
+            p.text(tally, W - pad, top + 10, { size: 16, color: COLORS.gold, align: 'right', alpha: heard + sights > 0 ? 1 : 0.5 })
             p.paragraph(lines, pad + 40, top + 24, { size: 21, family: 'serif', leading: 29, alpha: saved ? 1 : 0.6 })
           })
           y += 24 + lines.length * 29 + 18
@@ -225,8 +227,9 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
           }`,
         )
         row([
-          { title: 'Read fragments', icon: 'book', action: () => session.openJournal() },
-          { title: 'Return to title', icon: 'arrowRight', primary: true, action: leave },
+          { title: 'Fragments', icon: 'book', action: () => session.openJournal() },
+          { title: 'Look around', icon: 'scope', action: () => (session.sheet = null) },
+          { title: 'Title', icon: 'arrowRight', primary: true, action: leave },
         ])
         break
     }
@@ -242,10 +245,11 @@ export function drawFolio(p: Painter, session: Session, leave: () => void): numb
 
 export const CAPTION_WIDTH = 470
 
-export type Caption = { kind: 'resident'; id: number } | { kind: 'whisper'; text: string }
+export type Caption = { kind: 'resident'; id: number } | { kind: 'whisper'; text: string } | { kind: 'sight'; sight: Sighting }
 
 export function drawCaption(p: Painter, session: Session, caption: Caption | null): number {
   if (!caption) return 1
+  if (caption.kind === 'sight') return drawSight(p, session, caption.sight)
   const who = caption.kind === 'resident' ? RESIDENTS[caption.id] : null
   const pad = 26
   const lines = p.wrap(`“${caption.kind === 'whisper' ? caption.text : who!.line}”`, CAPTION_WIDTH - pad * 2, 23, 'serif')
@@ -258,6 +262,18 @@ export function drawCaption(p: Painter, session: Session, caption: Caption | nul
   }
   p.text(who?.trade ?? 'Keep listening for more', pad, pad + 40, { size: 17, weight: 500, color: COLORS.tide })
   p.paragraph(lines, pad, pad + 58, { size: 23, family: 'serif', leading: 31 })
+  return H
+}
+
+// A line in the archivist's own log. It says what was seen, and never what it means.
+function drawSight(p: Painter, session: Session, sight: Sighting): number {
+  const pad = 26
+  const lines = p.wrap(sight.line, CAPTION_WIDTH - pad * 2, 23, 'serif')
+  const H = pad + 34 + lines.length * 31 + pad - 6
+  p.enamel(1, 1, CAPTION_WIDTH - 2, H - 2, 26)
+  p.inscription('Archivist 07   /   Log', pad, pad + 8, 14)
+  p.text(`${session.vigil.seen.length} / ${SIGHTINGS.length}`, CAPTION_WIDTH - pad, pad + 8, { size: 16, color: COLORS.gold, align: 'right', alpha: 0.8 })
+  p.paragraph(lines, pad, pad + 34, { size: 23, family: 'serif', leading: 31 })
   return H
 }
 

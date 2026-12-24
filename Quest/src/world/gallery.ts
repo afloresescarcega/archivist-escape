@@ -5,6 +5,7 @@ import { Grip, Layout, Toss } from '../engine/handling'
 import { add, FRONT, length, mul, RIGHT, sub, TAU, turn, UP, V } from '../engine/math'
 import { Part, receivesLightmap, travelsWithPlayer } from './blueprint'
 import { BuiltLayer, BuiltRoom } from './build'
+import { Outside } from './outside'
 import { Palette } from './palette'
 import { Tide } from './tide'
 
@@ -44,6 +45,7 @@ export class Gallery {
   private tumble = new THREE.Vector3(0, 1, 0)
   private gust = 0
   tide: Tide | null = null
+  readonly outside: Outside
   private elapsed = 0
   private drift = 0
   private millAngle = 0
@@ -68,6 +70,10 @@ export class Gallery {
       this.draws += 2
       this.tide = basin
     }
+    this.outside = new Outside(palette, initial.chapter)
+    this.root.add(this.outside.root)
+    this.architecture.add(this.outside.spill)
+    this.draws += this.outside.draws
     this.configureTargets()
     for (const p of ['clasp', 'accept', 'reject'] as Part[]) this.enable(p, false)
     this.sync(initial, false)
@@ -97,6 +103,7 @@ export class Gallery {
   dispose() {
     this.root.traverse((o) => (o as THREE.Mesh).geometry?.dispose())
     for (const m of this.materials.values()) m.dispose()
+    this.outside.dispose()
   }
 
   enable(part: Part, value: boolean) {
@@ -264,6 +271,7 @@ export class Gallery {
     const step = Math.min(0.05, dt)
     this.stepTween(step)
     this.stepToss(step)
+    this.outside.update(step, this.game, this.parts.get('artifact'))
     this.elapsed += step
     const t = this.elapsed
     const direction = this.game.inverted ? -1 : 1
@@ -486,7 +494,6 @@ function materialKey(part: Part): Part {
     case 'cool':
     case 'mist':
     case 'shafts':
-    case 'beyond':
       return part
     case 'highMist':
       return 'mist'

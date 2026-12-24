@@ -34,7 +34,6 @@ export type Part =
   | 'reject'
   | 'clasp'
   | 'landing'
-  | 'beyond'
   | 'shafts'
   | 'wards'
   | 'highMist'
@@ -43,7 +42,7 @@ export type Part =
   | 'wheelLeft'
   | 'wheelRight'
 
-const TRAVELS = new Set<Part>(['sky', 'beyond', 'mist', 'highMist', 'wards', 'ferries', 'embers', 'journal', 'carrier', 'cargo'])
+const TRAVELS = new Set<Part>(['sky', 'mist', 'highMist', 'wards', 'ferries', 'embers', 'journal', 'carrier', 'cargo'])
 export const travelsWithPlayer = (p: Part) => TRAVELS.has(p)
 
 // Static layers get a second, unique UV layout. Moving parts keep the shared finish atlas.
@@ -62,22 +61,19 @@ export class Blueprint {
 
   constructor(game: Archive) {
     const chapter = game.chapter
-    this.add('sky', ZERO, (w) => B.horizon(w))
-    this.add('highMist', ZERO, (w) => B.fogBank(w, 35, 7.8, 17.1, 3))
-    this.add('wards', ZERO, (w) => B.neighborhoods(w, chapter))
-    this.add('mist', ZERO, (w) => {
-      B.fogBank(w, 11.9, -0.21, 4.2, 3)
-      if (chapter === Chapter.escaped) B.fogBank(w, 11.4, -4.4, 8.7, 3)
-    })
-    this.add('ferries', ZERO, (w) => B.ferries(w))
-    this.add('embers', ZERO, (w) => B.liftedWindows(w, chapter))
     const cargo = (w: Workshop) => w.local(ZERO, Layout.carrierTilt, Layout.cargoScale, () => B.vessel(w, 4))
     if (chapter === Chapter.escaped) {
-      this.add('beyond', ZERO, (w) => B.firmament(w))
+      // The city, its weather and its sky all stay behind. world/outside.ts builds what's here instead.
       this.add('landing', ZERO, (w) => B.landing(w))
       this.add('cargo', Layout.carrier, cargo)
       return
     }
+    this.add('sky', ZERO, (w) => B.horizon(w))
+    this.add('highMist', ZERO, (w) => B.fogBank(w, 35, 7.8, 17.1, 3))
+    this.add('wards', ZERO, (w) => B.neighborhoods(w, chapter))
+    this.add('mist', ZERO, (w) => B.fogBank(w, 11.9, -0.21, 4.2, 3))
+    this.add('ferries', ZERO, (w) => B.ferries(w))
+    this.add('embers', ZERO, (w) => B.liftedWindows(w, chapter))
     this.add('hall', ZERO, (w) => B.rotunda(w))
     this.add('shafts', ZERO, (w) => B.shafts(w, chapter))
     this.add('wreckage', ZERO, (w) => B.wreckage(w, chapter))

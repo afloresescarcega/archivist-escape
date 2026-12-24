@@ -199,9 +199,9 @@ export class Soundscape {
   // MARK: Bells and voices, synthesized so they can take any pitch
 
   // A struck bell. Upside down, the sound arrives before the strike.
-  strike(frequency: number, at: V, level: number, reversed = false) {
+  strike(frequency: number, at: V, level: number, reversed = false, delay = 0) {
     if (!this.enabled) return
-    const t = this.context.currentTime + 0.01
+    const t = this.context.currentTime + 0.01 + delay
     const out = this.placed(at, this.master)
     const partials = [
       [1, 0.5, 2.6],
@@ -224,7 +224,29 @@ export class Soundscape {
       this.oscillate('sine', frequency * ratio, t, t + (reversed ? 0.8 : decay), envelope)
       envelope.connect(out)
     }
-    this.release(out, 3)
+    this.release(out, delay + 3)
+  }
+
+  // A gull, a long way off. It mews two or three times.
+  gull(at: V, level: number) {
+    if (!this.enabled) return
+    const out = this.placed(at, this.master)
+    const beak = new BiquadFilterNode(this.context, { type: 'bandpass', frequency: 1900, Q: 2.2 })
+    beak.connect(out)
+    const calls = 2 + Math.floor(Math.random() * 2)
+    for (let i = 0; i < calls; i++) {
+      const t = this.context.currentTime + 0.02 + i * 0.46
+      const envelope = new GainNode(this.context, { gain: 0 })
+      envelope.gain.setValueAtTime(0, t)
+      envelope.gain.linearRampToValueAtTime(level, t + 0.05)
+      envelope.gain.exponentialRampToValueAtTime(0.0001, t + 0.4)
+      const voice = this.oscillate('sawtooth', 780, t, t + 0.42, envelope)
+      voice.frequency.setValueAtTime(780, t)
+      voice.frequency.linearRampToValueAtTime(1240 - 60 * i, t + 0.09)
+      voice.frequency.exponentialRampToValueAtTime(690, t + 0.4)
+      envelope.connect(beak)
+    }
+    this.release(out, 2.5)
   }
 
   // A dry mechanical click.

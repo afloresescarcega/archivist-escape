@@ -513,7 +513,7 @@ function roomObjective(a: Archive): string {
         'The door fits. Pull it over you.',
       ][a.bodyStep]
     case Chapter.escaped:
-      return 'Four archives carried. No living signal.'
+      return 'Four archives carried. It’s morning.'
   }
 }
 

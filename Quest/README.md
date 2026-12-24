@@ -30,6 +30,7 @@ The rooms have no buttons or menus. You take hold of things and move them.
 | Change its scale | Pinch with the other hand and stretch | Flick the thumbstick, or stretch with both |
 | Ring it | Shake it, or tap it while you hold it | Same |
 | Turn the valve or the hourglass | Pinch, then circle your hand or roll your wrist | Same, with the trigger |
+| Study something outside | Take the reading glass from under the book and hold it up to a window | Same |
 | Open the book, carry crystal or pause seal | Pinch and pull it toward you | Same, or tip the controller down |
 | Save a room | Carry the crystal from the arch to the brass cradle on your right | Same |
 | Cross to the next room | Pull the open arch over you | Same |
@@ -54,13 +55,14 @@ These interactions exist only in this version so far.
 - **Throw and catch.** Let go of an object mid-swing. It tumbles, rebounds where the fold begins and settles, and a mount that would accept it will catch it. Grab it again in flight if you're quick.
 - **Meet the residents.** Twenty-four people linger as small lights, six to a room. Point at one to call it closer, then select or touch it. Some are out from the start. Others wait for a scale, high water, reversed gravity or a ring. They hum so you can find them by ear, and a third whisper at your ear hints at whoever is missing.
 - **Conduct them.** Ring an object and the residents you've met sing back in the order you met them. Scale changes their octave and tempo. Reversed gravity runs the song backwards. A full room ends on a chord.
+- **Look outside.** Each room's windows show something the game never explains. Hold the reading glass steady on it for a second and Archivist 07 logs what's there. Carry an object in your other hand and watch what the light across the water does. The fourth whisper at your ear says where to look.
 - **Stir the water.** Select open water to send out a ripple. Controllers disturb the surface as fingertips do.
 
 Controllers tick when you find something to use, and pulse when you lift, ring or greet. They click with each tooth of the valve and jump when it skips. The carry crystal keeps the tally of voices, and everyone you met is there at the end. They stay with you if you finish and begin again. **Start over** clears them. With **Reduce motion** on, objects don't fly and lights hold still, but ringing and singing still work.
 
 ## On a computer
 
-Open the page in a desktop browser without WebXR, then choose **Begin passage**. Drag empty space to look around. Drag an object to carry it, scroll to resize it, let go mid-swing to throw it and click it in hand to ring it. Drag around the valve or the hourglass to turn it, and drag the book, the arch or the seal down to pull it. Press H to listen for a clue and Esc to pause.
+Open the page in a desktop browser without WebXR, then choose **Begin passage**. Drag empty space to look around. Drag an object to carry it, scroll to resize it, let go mid-swing to throw it and click it in hand to ring it. Drag around the valve or the hourglass to turn it, and drag the book, the arch or the seal down to pull it. Hold Space to raise the reading glass at the pointer, press H to listen for a clue and Esc to pause.
 
 During development, add `?emulate` to the address to run an emulated Quest 3 with Meta's [Immersive Web Emulation Runtime](https://github.com/meta-quest/immersive-web-emulation-runtime). This exercises the headset code path, including controllers and hand input, in a desktop browser. It is only included in development builds.
 
@@ -79,6 +81,7 @@ After you rebake lighting with `Scripts/bake.sh`, run `npm run lightmaps`. Brows
 
 - [src/engine](src/engine) holds the puzzle rules, writing, grip and water contact logic, ported from `Game/Engine`.
 - [src/world](src/world) builds the rooms, water and passage corridor, ported from `Game/World`. A web worker builds each room so a crossing never stalls the headset.
+- [src/engine/vigil.ts](src/engine/vigil.ts) lists every sight outside the windows, and [src/world/outside.ts](src/world/outside.ts) builds them along with the final scene. The tests check that the architecture never hides one from the seat. Both files spoil the ending.
 - [src/ui](src/ui) draws the plaque, folio and labels on canvas panels in 3D, in place of the SwiftUI attachments.
 - [src/stage.ts](src/stage.ts) runs the WebXR session, recentering, controller, hand and mouse input, and room handoff.
 - [src/main.ts](src/main.ts) is the title page that the Quest Browser shows before the immersive session.
@@ -86,6 +89,7 @@ After you rebake lighting with `Scripts/bake.sh`, run `npm run lightmaps`. Brows
 ## Differences from visionOS
 
 - On visionOS, gaze targets objects. On Quest, a controller or hand ray does the targeting.
+- The sights outside the windows, the reading glass and the place beyond the last door exist only in this version.
 - Audio is spatialized with Web Audio HRTF panning, without RealityKit's room reverb.
 - A plaque of engraved text replaces the console. It and the folio are canvas textures instead of SwiftUI views. Their text uses the headset's serif and sans-serif system fonts.
 - Progress saves in the browser's local storage for the site you play from.
