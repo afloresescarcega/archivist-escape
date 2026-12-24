@@ -114,3 +114,13 @@ test('passage clock waits in the covered part of the flight', () => {
   reduced.advance(1, true)
   expect(reduced.seconds).toBeCloseTo(0.1)
 })
+
+test('an object released beside its starting mount stays in hand', () => {
+  const state = new Archive(Chapter.scriptorium)
+  const grip = new Grip(Layout.position(state), 'cradle')
+  state.play(tap('cradle'))
+  const over = grip.position([0, 0.06, 0])
+  expect(grip.target(over, state)).toBe('cradle')
+  expect(grip.target(grip.position([0.18, 0.06, 0]), state)).toBeNull()
+  expect(grip.target(grip.position([-0.18, 0.06, 0]), state)).toBeNull()
+})

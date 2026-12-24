@@ -147,7 +147,9 @@ export class Grip {
       const base = Layout.socket(site)
       const d = -base[2]
       const projected = mul(position, d / depth)
-      const dx = (projected[0] - base[0]) / 0.3
+      // Letting go near the starting mount should leave the object in the air. Only a release
+      // right over it puts the object back.
+      const dx = (projected[0] - base[0]) / (site === 'cradle' ? 0.15 : 0.3)
       const bottom = base[1] - 0.03
       const top = site === 'receiver' && game.chapter !== Chapter.scriptorium ? 0.51 : 0.055
       const dy = Math.max(0, bottom - projected[1], projected[1] - top) / 0.14

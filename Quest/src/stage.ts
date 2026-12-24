@@ -45,6 +45,10 @@ interface Pointer {
   felt: string // What the controller last ticked for, so each target is felt once.
 }
 
+// How far two hands must stretch or squeeze per scale step, in doublings of their distance.
+// The first step comes at about 1.2 times the starting distance, the second at 1.8.
+const STRETCH = 0.56
+
 interface Drag {
   pointer: Pointer
   distance: number
@@ -111,7 +115,7 @@ export class Stage {
   private readonly panels: { plaque: Panel; folio: Panel; status: Panel; caption: Panel; sites: Record<Site, Panel> }
   private readonly pointers = new Map<string, Pointer>()
   private drag: Drag | null = null
-  private magnify: { pointer: Pointer; distance: number; start: number | null } | null = null
+  private magnify: { pointer: Pointer; distance: number; start: number | null; at: THREE.Vector3 } | null = null
   private mode: 'xr' | 'flat' | null = null
   private gazes = false // Pinches follow the eyes, as on Vision Pro, and tracked hands only pose.
   private xrSession: XRSession | null = null
@@ -963,9 +967,7 @@ export class Stage {
     if (!this.hold && this.grasp(pointer, hover, this.drag != null && this.drag.pointer !== pointer)) return
     // A second hand stretches or compresses the object in the first hand.
     if (this.drag && this.drag.pointer !== pointer) {
-      const a = this.drag.pointer.grip ?? this.drag.pointer.ray.origin
-      const b = pointer.grip ?? pointer.ray.origin
-      this.magnify = { pointer, distance: Math.max(0.05, a.distanceTo(b)), start: null }
+      this.magnify = { pointer, distance: this.span(this.drag.pointer, pointer), start: null, at: this.held(this.drag) }
       return
     }
     const reached = this.reachesArtifact(pointer)
@@ -989,7 +991,18 @@ export class Stage {
   }
 
   private span(a: Pointer, b: Pointer) {
-    return Math.max(0.05, (a.grip ?? a.ray.origin).distanceTo(b.grip ?? b.ray.origin))
+    return Math.max(0.05, this.palm(a).distanceTo(this.palm(b)))
+  }
+
+  // Where the hand is. A gaze pinch without a grip starts its ray at the eyes, so the
+  // tracked hand on the same side stands in for it.
+  private palm(pointer: Pointer): THREE.Vector3 {
+    if (pointer.grip) return pointer.grip
+    const side = pointer.source?.handedness
+    if (pointer.source?.targetRayMode === 'transient-pointer' && side !== 'none') {
+      for (const p of this.pointers.values()) if (p.source?.hand && p.source.handedness === side && p.pinch) return p.pinch
+    }
+    return pointer.ray.origin
   }
 
   // A hand that closes right on the object takes it, wherever its ray points.
@@ -1313,11 +1326,14 @@ export class Stage {
 
   // MARK: Carrying
 
+  private held(drag: Drag) {
+    return drag.pointer.ray.at(drag.distance, new THREE.Vector3())
+  }
+
   private translation(): V {
     const drag = this.drag!
     const room = this.current!
-    const p = drag.pointer.ray.origin.clone().add(drag.pointer.ray.direction.clone().multiplyScalar(drag.distance))
-    const now = room.architecture.worldToLocal(p)
+    const now = room.architecture.worldToLocal(this.held(drag))
     const start = room.architecture.worldToLocal(drag.start.clone())
     return now.sub(start).toArray() as V
   }
@@ -1338,13 +1354,15 @@ export class Stage {
 
   private continueDrag() {
     if (!this.drag) return
-    this.carry(false)
     const magnify = this.magnify
-    if (!magnify) return
-    const a = this.drag.pointer.grip ?? this.drag.pointer.ray.origin
-    const b = magnify.pointer.grip ?? magnify.pointer.ray.origin
-    const ratio = a.distanceTo(b) / magnify.distance
-    this.resizeBy(ratio, magnify)
+    if (magnify) {
+      // The object stays put while two hands stretch it, so it can't drift onto a mount or ring.
+      const at = this.held(this.drag)
+      this.drag.start.add(at).sub(magnify.at)
+      magnify.at = at
+    }
+    this.carry(false)
+    if (magnify && this.drag) this.resizeBy(this.span(this.drag.pointer, magnify.pointer) / magnify.distance, magnify)
   }
 
   // Two-handed stretch, as the MagnifyGesture on visionOS.
@@ -1357,7 +1375,7 @@ export class Stage {
     if (session.game.site !== 'hand') return
     const start = state.start ?? session.game.measure
     state.start = start
-    const steps = Math.round(Math.log2(Math.max(0.1, magnification)) / 0.85)
+    const steps = Math.round(Math.log2(Math.max(0.1, magnification)) / STRETCH)
     const size = Math.max(0, Math.min(2, start + steps)) as Measure
     if (size !== session.game.measure) session.act({ kind: 'resize', size })
   }
@@ -1365,6 +1383,8 @@ export class Stage {
   private endDrag(cancel: boolean) {
     if (!this.drag) return
     if (cancel) this.cancelGrip()
+    // Letting go mid-stretch leaves the object floating at its new size.
+    else if (this.magnify) this.current?.releaseGrip(this.session.game, true, !this.stationary)
     else this.carry(true)
     this.drag = null
     this.magnify = null
