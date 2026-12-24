@@ -6,6 +6,7 @@ import { Valve } from './engine/hands'
 import { impact, Impact } from './engine/fluid'
 import { Layout, PassageClock } from './engine/handling'
 import { length, mul, V } from './engine/math'
+import { arrange } from './engine/score'
 import { Sighting, TWINS, Vigil } from './engine/vigil'
 
 export type Sheet =
@@ -37,6 +38,7 @@ export class Session {
   private nextTick = 0
   private asked = { key: '', depth: 0 }
   started = false
+  private seated = false // In a room, rather than on the title page.
   transferring = false
   crossing = false
   notice = ''
@@ -86,7 +88,13 @@ export class Session {
 
   changed() {
     this.version += 1
+    this.score()
     for (const l of this.listeners) l()
+  }
+
+  private score() {
+    const reading = this._sheet != null && this._sheet.kind !== 'farewell'
+    this.soundscape.music.follow(arrange(this.game, this.seated, reading))
   }
 
   get busy() {
@@ -158,6 +166,7 @@ export class Session {
   }
 
   music(active: boolean) {
+    this.score()
     this.soundscape.setPlaying(active && this.sound)
   }
 
@@ -174,6 +183,7 @@ export class Session {
     this.choir.notice(this.game)
     this.soundscape.sync(this.game)
     this.started = true
+    this.seated = true
     this._sheet = null
     this.notice = ''
     this.valve = new Valve()
@@ -191,6 +201,7 @@ export class Session {
     this.notice = ''
     this._sheet = null
     this.immersed = false
+    this.seated = false
     this.changed()
   }
 

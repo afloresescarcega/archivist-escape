@@ -4,7 +4,7 @@
 
 This folder ports the visionOS game to Quest 3 as a WebXR app. It runs in the Meta Quest Browser as a full immersive-vr session, with the same four chambers, harder locks you work by hand, and the same crossings, water, writing, art and sound. It also runs on a computer screen with a mouse.
 
-The port reuses the original assets directly. Vite serves `../Game/Resources`, so the textures, baked lighting and audio are the same files the visionOS app ships. The procedural architecture is a line-for-line TypeScript port of the Swift generators. The tests check that every lit layer produces exactly the vertex counts recorded in the baked lightmaps.
+The port reuses the original assets directly. Vite serves `../Game/Resources`, so the textures, baked lighting and sound effects are the same files the visionOS app ships. The [music](#music) is new here. The procedural architecture is a line-for-line TypeScript port of the Swift generators. The tests check that every lit layer produces exactly the vertex counts recorded in the baked lightmaps.
 
 ## Play on a Quest 3
 
@@ -72,6 +72,20 @@ Open the page in a desktop browser without WebXR, then choose **Begin passage**.
 
 During development, add `?emulate` to the address to run an emulated Quest 3 with Meta's [Immersive Web Emulation Runtime](https://github.com/meta-quest/immersive-web-emulation-runtime). This exercises the headset code path, including controllers and hand input, in a desktop browser. It is only included in development builds.
 
+## Music
+
+The title page, each room, the starting table and the place beyond the last door have their own piece, all built on one melody. The Scriptorium gives it to a clarinet and piano. In the Cistern, horns play it at half speed. The Meridian turns it upside down, then plays it backwards. The Confluence sets it against its own reflection, and it arrives whole at the end.
+
+Four layers play over any room: `flood` for high water, `inverted` for reversed gravity, `tension` while a spring runs down and `sealed` once a room is saved. The music drops back while you read a page.
+
+Every piece shares one tempo, key and 12-bar chord cycle, and they all run against one clock. A crossing fades between rooms on the same bar and chord. [src/engine/score.ts](src/engine/score.ts) picks the pieces and [src/music.ts](src/music.ts) plays them, keeping only the current room, its layers and the next room in memory.
+
+GarageBand plays all the instruments. The files in [Scripts/Music](../Scripts/Music) open in it as MIDI, one track per part. To change the music, edit [score.py](../Scripts/Music/score.py) and run it from the repository root on a Mac with GarageBand installed, the screen unlocked and Accessibility access for your terminal. It takes about two minutes and leaves untitled projects in `~/Music/GarageBand`, which you can delete.
+
+```sh
+uv run --with numpy,scipy,soundfile,pyloudnorm,mido Scripts/Music/score.py
+```
+
 ## Commands
 
 ```sh
@@ -96,6 +110,7 @@ After you rebake lighting with `Scripts/bake.sh`, run `npm run lightmaps`. Brows
 
 - On visionOS, gaze targets objects. On Quest, a controller or hand ray does the targeting.
 - The sights outside the windows, the reading glass and the place beyond the last door exist only in this version.
+- The visionOS app plays one 40-second loop everywhere instead of the score above.
 - Audio is spatialized with Web Audio HRTF panning, without RealityKit's room reverb.
 - A plaque of engraved text replaces the console. It and the folio are canvas textures instead of SwiftUI views. Their text uses the headset's serif and sans-serif system fonts.
 - Progress saves in the browser's local storage for the site you play from.
