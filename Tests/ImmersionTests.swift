@@ -98,3 +98,15 @@ import simd
     hand.loseTracking(at: 1.8)
     #expect(sample(1.87, 0) == .fingertip)
 }
+
+@Test func anObjectReleasedBesideItsStartingMountStaysInHand() {
+    var state = Archive()
+    var grip = Grip(origin: Layout.position(state), source: .cradle)
+    state.play(.tap(.cradle))
+    func released(_ x: Float) -> Site? {
+        let p = grip.position(translation: [x, 0.06, 0])
+        return grip.target(at: p, in: state)
+    }
+    #expect(released(0) == .cradle)
+    #expect(released(0.18) == nil && released(-0.18) == nil)
+}

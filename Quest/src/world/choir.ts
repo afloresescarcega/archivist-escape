@@ -58,11 +58,19 @@ export class ChoirView {
   private readonly ripples: Ripple[] = []
   private readonly sphere = new THREE.SphereGeometry(0.016, 12, 8)
   private readonly ring = new THREE.RingGeometry(0.9, 1, 96)
+  private readonly wave = this.ring.clone() // Dark on the side of its own +x.
   private readonly halo = lantern()
   private time = 0
 
   constructor() {
     this.root.name = 'choir'
+    const at = this.wave.getAttribute('position')
+    const shades = new Float32Array(at.count * 3)
+    for (let i = 0; i < at.count; i++) {
+      const away = Math.abs(Math.atan2(at.getY(i), at.getX(i))) / Math.PI
+      shades.fill(THREE.MathUtils.clamp((away - 0.16) / 0.34, 0, 1), i * 3, i * 3 + 3)
+    }
+    this.wave.setAttribute('color', new THREE.BufferAttribute(shades, 3))
   }
 
   // Brings the lights in line with who is present. Returns anyone who has just emerged.
@@ -144,11 +152,13 @@ export class ChoirView {
     for (const beat of beats) this.lights.get(beat.id)?.cues.push(this.time + beat.delay)
   }
 
-  ripple(point: V, reach: number) {
+  // A wide ripple would sweep right through the player's face, so it opens toward `eye`.
+  ripple(point: V, reach: number, eye?: V) {
     const mesh = new THREE.Mesh(
-      this.ring,
+      eye ? this.wave : this.ring,
       new THREE.MeshBasicMaterial({
         color: 0xffdf9e,
+        vertexColors: eye != null,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         transparent: true,
@@ -158,6 +168,7 @@ export class ChoirView {
     )
     mesh.position.set(...point)
     mesh.rotation.x = -Math.PI / 2
+    if (eye) mesh.rotation.z = Math.atan2(point[2] - eye[2], eye[0] - point[0])
     mesh.scale.setScalar(0.001)
     this.root.add(mesh)
     this.ripples.push({ mesh, age: 0, reach })

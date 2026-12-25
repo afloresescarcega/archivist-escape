@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - Quest/**
+      - Game/Music/**
       - Game/Resources/**
       - Game/Assets.xcassets/**
       - .github/workflows/pages.yml

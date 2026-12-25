@@ -5,11 +5,11 @@ enum Part: String {
     case sky, hall, wreckage, papers, installation, desk, model, stream, outer, inner, prism, passage
     case cradle, middle, receiver, artifact, journal, mist, signal, warm, cool
     case carrier, cargo, receipt, accept, reject, clasp
-    case landing, beyond, shafts, wards, highMist, ferries, embers, wheelLeft, wheelRight
+    case landing, shafts, wards, highMist, ferries, embers, wheelLeft, wheelRight
 
     var travelsWithPlayer: Bool {
         switch self {
-        case .sky, .beyond, .mist, .highMist, .wards, .ferries, .embers, .journal, .carrier, .cargo: true
+        case .sky, .mist, .highMist, .wards, .ferries, .embers, .journal, .carrier, .cargo: true
         default: false
         }
     }
@@ -27,23 +27,18 @@ struct Blueprint {
 
     init(_ game: Archive) {
         let chapter = game.chapter
+        if chapter == .escaped {
+            // The city, its weather and its sky all stay behind. Outside builds what's here instead.
+            add(.landing) { $0.landing() }
+            addCargo()
+            return
+        }
         add(.sky) { $0.horizon() }
         add(.highMist) { $0.fogBank(radius: 35, height: 7.8, thickness: 17.1, repeats: 3) }
         add(.wards) { $0.neighborhoods(chapter) }
-        add(.mist) {
-            $0.fogBank(radius: 11.9, height: -0.21, thickness: 4.2, repeats: 3)
-            if chapter == .escaped { $0.fogBank(radius: 11.4, height: -4.4, thickness: 8.7, repeats: 3) }
-        }
+        add(.mist) { $0.fogBank(radius: 11.9, height: -0.21, thickness: 4.2, repeats: 3) }
         add(.ferries) { $0.ferries() }
         add(.embers) { $0.liftedWindows(chapter) }
-        if chapter == .escaped {
-            add(.beyond) { $0.firmament() }
-            add(.landing) { $0.landing() }
-            add(.cargo, Layout.carrier) { w in
-                w.local(.zero, Layout.carrierTilt, Layout.cargoScale) { w.vessel(4) }
-            }
-            return
-        }
         add(.hall) { $0.rotunda() }
         add(.shafts) { $0.shafts(chapter) }
         add(.wreckage) { $0.wreckage(chapter) }
@@ -51,9 +46,7 @@ struct Blueprint {
         let previous = min(4, chapter.rawValue)
         add(.desk) { $0.table(previous) }
         add(.carrier, Layout.carrier) { $0.carrier(previous) }
-        add(.cargo, Layout.carrier) { w in
-            w.local(.zero, Layout.carrierTilt, Layout.cargoScale) { w.vessel(4) }
-        }
+        addCargo()
         if chapter.isRoom {
             add(.clasp) { $0.clasp() }
             add(.accept) { $0.dockingGuide(.mint) }
@@ -87,6 +80,12 @@ struct Blueprint {
             add(.model) { $0.miniature() }
         }
         add(.journal, Layout.journal) { $0.record() }
+    }
+
+    private mutating func addCargo() {
+        add(.cargo, Layout.carrier) { w in
+            w.local(.zero, Layout.carrierTilt, Layout.cargoScale) { w.vessel(4) }
+        }
     }
 
     private mutating func add(_ part: Part, _ at: V = .zero, build: (Workshop) -> Void) {

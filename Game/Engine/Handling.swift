@@ -1,3 +1,4 @@
+import Foundation
 import simd
 
 typealias V = SIMD3<Float>
@@ -23,17 +24,92 @@ enum Layout {
     }
 }
 
+// How far the chamber lets an object travel, held or thrown.
+enum Reach {
+    static let low = V(-1.65, -0.94, -2.55)
+    static let high = V(1.65, 1.08, -0.39)
+}
+
+// A thrown object coasts on the archive's thin gravity and rebounds where the fold begins.
+struct Toss {
+    static let threshold: Float = 0.85
+    static let limit: Float = 3.4
+    private(set) var position: V
+    private(set) var velocity: V
+    private(set) var age: Float = 0
+
+    init?(from position: V, velocity: V) {
+        let speed = simd_length(velocity)
+        guard speed > Self.threshold else { return nil }
+        self.position = position
+        self.velocity = velocity * min(1, Self.limit / speed)
+    }
+
+    var speed: Float { simd_length(velocity) }
+    var settling: Bool { speed < 0.4 }  // Slow enough to be caught by a mount.
+    var done: Bool { speed < 0.1 }
+
+    // Returns the rebound speed when the object meets the fold, or 0.
+    mutating func step(_ dt: Float) -> Float {
+        age += dt
+        velocity *= exp(-1.9 * dt)
+        let next = position + velocity * dt
+        position = simd_clamp(next, Reach.low, Reach.high)
+        var struck: Float = 0
+        for i in 0..<3 where position[i] != next[i] {
+            struck = max(struck, abs(velocity[i]))
+            velocity[i] *= -0.78
+        }
+        return struck
+    }
+}
+
 // A pinch owns the object's pose. The archive only changes at pickup, scale steps and release.
 struct Grip {
     let origin: V
     let source: Site
     private(set) var moved = false
+    private var trail = [(p: V, t: Double)]()
+    private var turns = [Double]()
+    private var stroke: V?
+
+    init(origin: V, source: Site) {
+        self.origin = origin
+        self.source = source
+    }
+
+    // Follows the hand. Returns true when quick back-and-forth strokes add up to a shake.
+    mutating func track(_ p: V, at t: Double) -> Bool {
+        if let last = trail.last, t - last.t < 0.004 { return false }
+        trail.append((p, t))
+        while trail.count > 2 && t - trail[0].t > 0.11 { trail.removeFirst() }
+        let v = velocity(at: t)
+        guard simd_length(v) > 0.65 else { return false }
+        let turned = stroke.map { simd_dot($0, v) < 0 } ?? false
+        stroke = v
+        guard turned else { return false }
+        turns.removeAll { t - $0 >= 0.9 }
+        turns.append(t)
+        guard turns.count >= 3 else { return false }
+        turns = []
+        return true
+    }
+
+    // Meters per second over the last tenth of a second. A hand that has stopped reads as still.
+    func velocity(at t: Double) -> V {
+        guard let first = trail.first, let last = trail.last,
+            last.t - first.t > 0.012, t - last.t < 0.08
+        else { return .zero }
+        return (last.p - first.p) / Float(last.t - first.t)
+    }
 
     mutating func position(translation: V) -> V {
         if simd_length_squared(translation) > 0.035 * 0.035 { moved = true }
-        let p = origin + translation
-        return simd_clamp(p, V(-1.65, -0.94, -2.55), V(1.65, 1.08, -0.39))
+        return simd_clamp(origin + translation, Reach.low, Reach.high)
     }
+
+    // A thrown object has already left where it was picked up.
+    mutating func drift() { moved = true }
 
     // A remote pinch traces a viewing ray. Allow depth error so a seated player
     // can dock without physically reaching through the table.
@@ -50,7 +126,9 @@ struct Grip {
             let base = Layout.socket(site)
             let d = -base.z
             let projected = position * (d / depth)
-            let dx = (projected.x - base.x) / 0.30
+            // Letting go near the starting mount should leave the object in the air. Only a
+            // release right over it puts the object back.
+            let dx = (projected.x - base.x) / (site == .cradle ? 0.15 : 0.30)
             let bottom = base.y - 0.03
             let top: Float = site == .receiver && game.chapter != .scriptorium ? 0.51 : 0.055
             let dy = max(0, bottom - projected.y, projected.y - top) / 0.14

@@ -2,7 +2,7 @@
 // at the same bar and chord as the one fading out.
 import { Arrangement, duration, isLayer, Piece } from './engine/score'
 
-const files = import.meta.glob('../music/*.m4a', { query: '?url', import: 'default', eager: true }) as Record<string, string>
+const files = import.meta.glob('../../Game/Music/*.m4a', { query: '?url', import: 'default', eager: true }) as Record<string, string>
 
 const PAD = 0.25 // Seconds of extra loop on each end of a file. Matches score.py.
 const RATE = 32000 // Decoding below the device rate saves a third of the memory.
@@ -114,7 +114,7 @@ export class Music {
   }
 
   private async fetch(piece: Piece) {
-    const response = await fetch(files[`../music/${piece}.m4a`])
+    const response = await fetch(files[`../../Game/Music/${piece}.m4a`])
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const decoder = new OfflineAudioContext(2, 1, RATE)
     return decoder.decodeAudioData(await response.arrayBuffer())

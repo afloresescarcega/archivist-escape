@@ -22,7 +22,9 @@ extension Workshop {
             let angle = tau * (Float(i) + dice.value(-0.36, 0.34)) / 64
             let radius = dice.value(13.4, 31)
             let crown = dice.value(-1.65, 1.34) + (i % 7 == 0 ? 2.31 : 0)
-            let summit = abs(sin(angle)) < 0.15 ? min(-1.72, crown) : crown
+            // Low ahead, so the arch stands clear, and lower behind, where the sky has a hem.
+            let ceiling: Float = cos(angle) < 0 ? -4.2 : -1.72
+            let summit = abs(sin(angle)) < 0.15 ? min(ceiling, crown) : crown
             let width = dice.value(0.36, 1.22)
             let tint: Finish = radius > 20 ? .oxidized : .slate
             local(.zero, turn(angle)) {

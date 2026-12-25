@@ -10,6 +10,19 @@ import { asset } from './world/palette'
 
 const db = (gain: number) => Math.pow(10, gain / 20)
 
+// The tail a stone and brass chamber leaves behind each sound. The highs die first.
+export function tail(rate: number, seconds: number, random: () => number = Math.random): Float32Array<ArrayBuffer> {
+  const samples = new Float32Array(Math.ceil(rate * seconds))
+  const delay = Math.round(rate * 0.012)
+  let smooth = 0
+  for (let i = delay; i < samples.length; i++) {
+    const f = (i - delay) / (samples.length - delay)
+    smooth += (random() * 2 - 1 - smooth) * (0.75 - 0.62 * f)
+    samples[i] = smooth * Math.pow(10, -3 * f) * Math.min(1, (i - delay) / (rate * 0.004))
+  }
+  return samples
+}
+
 class Emitter {
   readonly panner: PannerNode
   readonly gain: GainNode
@@ -72,6 +85,7 @@ class Emitter {
 export class Soundscape {
   readonly context: AudioContext
   private readonly master: GainNode
+  private readonly room: GainNode // Everything that sounds inside the chamber. The score doesn't.
   private readonly buffers = new Map<string, AudioBuffer>()
   private readonly cues = new Map<Cue, Emitter>()
   private readonly voices: Emitter[] = []
@@ -89,10 +103,20 @@ export class Soundscape {
     this.context = new AudioContext({ latencyHint: 'interactive' })
     this.master = new GainNode(this.context, { gain: 1 })
     this.master.connect(this.context.destination)
+    this.room = new GainNode(this.context, { gain: 1 })
+    this.room.connect(this.master)
+    const { sampleRate } = this.context
+    const ears = [tail(sampleRate, 1.3), tail(sampleRate, 1.3)]
+    const echo = new AudioBuffer({ length: ears[0].length, numberOfChannels: 2, sampleRate })
+    ears.forEach((ear, i) => echo.copyToChannel(ear, i))
+    this.room
+      .connect(new ConvolverNode(this.context, { buffer: echo }))
+      .connect(new GainNode(this.context, { gain: db(-12) }))
+      .connect(this.master)
     this.music = new Music(this.context, this.master)
-    for (const cue of CUES) this.cues.set(cue, new Emitter(this.context, this.master))
-    this.voices = Array.from({ length: 6 }, () => new Emitter(this.context, this.master, -3))
-    this.pools = [new Emitter(this.context, this.master, -3), new Emitter(this.context, this.master, -3)]
+    for (const cue of CUES) this.cues.set(cue, new Emitter(this.context, this.room))
+    this.voices = Array.from({ length: 6 }, () => new Emitter(this.context, this.room, -3))
+    this.pools = [new Emitter(this.context, this.room, -3), new Emitter(this.context, this.room, -3)]
   }
 
   // Loads every sample once. Missing files are skipped, as on visionOS.
@@ -188,7 +212,7 @@ export class Soundscape {
   strike(frequency: number, at: V, level: number, reversed = false, delay = 0) {
     if (!this.enabled) return
     const t = this.context.currentTime + 0.01 + delay
-    const out = this.placed(at, this.master)
+    const out = this.placed(at, this.room)
     const partials = [
       [1, 0.5, 2.6],
       [2.008, 0.2, 1.7],
@@ -216,7 +240,7 @@ export class Soundscape {
   // A gull, a long way off. It mews two or three times.
   gull(at: V, level: number) {
     if (!this.enabled) return
-    const out = this.placed(at, this.master)
+    const out = this.placed(at, this.room)
     const beak = new BiquadFilterNode(this.context, { type: 'bandpass', frequency: 1900, Q: 2.2 })
     beak.connect(out)
     const calls = 2 + Math.floor(Math.random() * 2)
@@ -239,7 +263,7 @@ export class Soundscape {
   click(at: V, strain: number) {
     if (!this.enabled) return
     const t = this.context.currentTime + 0.005
-    const out = this.placed(at, this.master)
+    const out = this.placed(at, this.room)
     const envelope = new GainNode(this.context, { gain: 0 })
     envelope.gain.setValueAtTime(0.3 + 0.2 * strain, t)
     envelope.gain.exponentialRampToValueAtTime(0.0001, t + 0.05)
@@ -249,7 +273,7 @@ export class Soundscape {
   }
 
   // One resident humming: two reeds a hair apart, softened, with a slow vibrato.
-  hum(frequency: number, at: V, level = 1, delay = 0, destination: AudioNode = this.master) {
+  hum(frequency: number, at: V, level = 1, delay = 0, destination: AudioNode = this.room) {
     if (!this.enabled) return
     const t = this.context.currentTime + 0.01 + delay
     const end = t + 1.7
@@ -277,7 +301,7 @@ export class Soundscape {
     this.hush()
     if (!this.enabled || notes.length === 0) return
     const song = new GainNode(this.context, { gain: 0.85 })
-    song.connect(this.master)
+    song.connect(this.room)
     this.song = song
     for (const note of notes) this.hum(note.frequency, note.at, 1, note.delay, song)
   }

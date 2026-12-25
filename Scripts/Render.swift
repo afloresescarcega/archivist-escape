@@ -93,12 +93,15 @@ struct Render {
         let center = Command.tap(.middle)
         let small = Command.resize(.small)
         let large = Command.resize(.large)
+        let phrase = game.expected.flatMap { [Command.resize($0), .ring] }
         let steps: [Command]
         switch game.chapter {
-        case .scriptorium: steps = [lift, small, fit, .serialize]
+        case .scriptorium: steps = [lift] + phrase + [small, fit, .serialize]
         case .cistern: steps = [lift, small, center, .water, center, large, fit, .serialize]
-        case .meridian: steps = [.gravity, lift, large, center, center, small, fit, .gravity, .serialize]
-        case .confluence: steps = [lift, small, center, .water, center, fit, .gravity, .water, .serialize]
+        case .meridian:
+            steps = [lift] + phrase + [.gravity, large, center, center, small, fit, .gravity, .serialize]
+        case .confluence:
+            steps = [lift] + phrase + [small, center, .water, center, fit, .gravity, .water, .serialize]
         case .table: steps = [.shrink, .shrink]
         case .escaped: preconditionFailure()
         }
@@ -119,6 +122,7 @@ struct Render {
         let model = gallery.parts[.artifact]!
         let tide = gallery.tide!
         var contacts = [WaterVoice]()
+        var clock = 0.0
         tide.onImpact = { contacts.append($0.voice) }
         func apply(_ action: Command) -> Archive {
             game.play(action)
@@ -126,7 +130,8 @@ struct Render {
             return game
         }
         func carry(_ offset: V, release: Bool = false) {
-            gallery.carry(offset, state: game, released: release, animated: false, apply: apply)
+            clock += 0.1
+            gallery.carry(offset, state: game, released: release, animated: false, now: clock, apply: apply)
         }
         let origin = model.position
         let target = Layout.socket(.middle) + up * 0.156

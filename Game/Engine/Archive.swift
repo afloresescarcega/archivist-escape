@@ -48,6 +48,16 @@ enum Chapter: Int, CaseIterable, Codable {
     var usesWater: Bool { self == .cistern || self == .confluence }
     var usesGravity: Bool { self == .meridian || self == .confluence }
     var isRoom: Bool { rawValue < Self.table.rawValue }
+
+    // Some locks listen. Ring the object at these scales, in order, to open them.
+    var phrase: [Measure] {
+        switch self {
+        case .scriptorium: [.large, .small, .trueSize]
+        case .meridian: [.trueSize, .small, .large, .small]
+        case .confluence: [.small, .large, .trueSize, .large]
+        case .cistern, .table, .escaped: []
+        }
+    }
 }
 
 enum Measure: Int, Codable, CaseIterable {
@@ -70,7 +80,7 @@ enum Site: String, Codable { case cradle, hand, middle, receiver }
 enum Command: Equatable {
     case tap(Site)
     case resize(Measure)
-    case water, gravity, serialize, cross, shrink, grow, restart
+    case water, gravity, serialize, cross, shrink, grow, restart, ring, lapse
 }
 
 enum Cue: String, CaseIterable {
@@ -87,7 +97,10 @@ struct Response: Equatable {
     }
 }
 
-struct Archive: Codable, Equatable {
+struct Archive: Codable, Hashable {
+    // How long a wound spring or a charged lock holds, in seconds.
+    static let charge: Float = 40
+
     private(set) var chapter: Chapter
     private(set) var site = Site.cradle
     private(set) var measure = Measure.trueSize
@@ -97,10 +110,33 @@ struct Archive: Codable, Equatable {
     private(set) var sealed = false
     private(set) var bodyStep = 0
     private(set) var readFragments: Set<Int> = []
+    private(set) var rung: [Measure] = []  // The notes the lock has accepted so far.
+    private(set) var tuned: Bool
 
     init(chapter: Chapter = .scriptorium) {
         self.chapter = chapter
         inverted = chapter == .meridian
+        tuned = chapter.phrase.isEmpty
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(chapter: try box.decode(Chapter.self, forKey: .chapter))
+        site = try box.decode(Site.self, forKey: .site)
+        measure = try box.decode(Measure.self, forKey: .measure)
+        flooded = try box.decode(Bool.self, forKey: .flooded)
+        inverted = try box.decode(Bool.self, forKey: .inverted)
+        primed = try box.decode(Bool.self, forKey: .primed)
+        sealed = try box.decode(Bool.self, forKey: .sealed)
+        bodyStep = try box.decode(Int.self, forKey: .bodyStep)
+        guard (0...2).contains(bodyStep) else {
+            throw DecodingError.dataCorruptedError(forKey: .bodyStep, in: box, debugDescription: "No such size")
+        }
+        readFragments = try box.decode(Set<Int>.self, forKey: .readFragments)
+        // Saves from before the locks learned to listen have neither field.
+        tuned = try box.decodeIfPresent(Bool.self, forKey: .tuned) == true || tuned
+        let heard = (try? box.decode([Measure].self, forKey: .rung)) ?? []
+        if !tuned, heard.count < expected.count, expected.starts(with: heard) { rung = heard }
     }
 
     var completed: Int { min(4, chapter.rawValue + (sealed ? 1 : 0)) }
@@ -110,6 +146,15 @@ struct Archive: Codable, Equatable {
 
     // Only a seated object crosses the fold. Its scale on the hand side is conserved.
     var apparent: Measure { site == .receiver && inverted ? measure.reflected : measure }
+
+    // Upside down, sound runs backwards, and so does the lock's phrase.
+    var expected: [Measure] { inverted ? chapter.phrase.reversed() : chapter.phrase }
+
+    // The intake can only hold water behind a plugged drain.
+    var watertight: Bool { !inverted && site == .middle && measure == .small }
+
+    // The spring unwinds once the weight comes off. The roof lock starts leaking at once.
+    var draining: Bool { chapter.isRoom && primed && !sealed && !solved && site != .middle }
 
     var solved: Bool {
         guard site == .receiver else { return false }
@@ -145,12 +190,32 @@ struct Archive: Codable, Equatable {
             return Response(.tick)
         case .gravity: return reverse()
         case .water: return valve()
+        case .ring: return ring()
+        case .lapse:
+            guard draining else { return Response(.blocked) }
+            primed = false
+            return Response(
+                .socket, chapter == .meridian ? "The spring has run down." : "The roof lock lost its charge.")
         case .serialize:
             guard solved else { return Response(.blocked, objective) }
             sealed = true
             return Response(.transfer, "\(chapter.archive) written to the carry crystal.")
         default: return Response(.blocked)
         }
+    }
+
+    private mutating func ring() -> Response {
+        guard site == .hand else { return Response(.blocked) }
+        // A long shake is still one note.
+        if tuned || rung.last == measure { return Response(.tick) }
+        var heard = rung + [measure]
+        // A wrong note keeps whatever ending still fits the start of the phrase.
+        while !expected.starts(with: heard) { heard.removeFirst() }
+        rung = heard
+        guard heard.count == expected.count else { return Response(.tick) }
+        rung = []
+        tuned = true
+        return Response(.socket, "The lock heard its own name. It’s open.")
     }
 
     private mutating func begin(_ next: Chapter) {
@@ -214,6 +279,9 @@ struct Archive: Codable, Equatable {
     }
 
     private mutating func fitReceiver() -> Response {
+        guard tuned else {
+            return Response(.blocked, "The lock is listening. It shows you the sizes it wants to hear.")
+        }
         switch chapter {
         case .scriptorium where measure != .small:
             return Response(.blocked, "The prism catches on the rim. Try a smaller scale.")
@@ -234,7 +302,7 @@ struct Archive: Codable, Equatable {
             flooded = false
             return Response(.water)
         }
-        guard !inverted, site == .middle, measure == .small else {
+        guard watertight else {
             return Response(.blocked, "Water escapes through the open floor drain.")
         }
         flooded = true
@@ -244,10 +312,11 @@ struct Archive: Codable, Equatable {
     private mutating func reverse() -> Response {
         guard chapter.usesGravity else { return Response(.blocked) }
         inverted.toggle()
+        rung = []
         if chapter == .confluence {
             // The roof turbine only latches on the rising tide with the lantern in place.
             primed = inverted && flooded && site == .receiver && apparent == .large
-            if primed { return Response(.gravity, "Roof lock charged. Water is shorting its contacts.") }
+            if primed { return Response(.gravity, "Roof lock charged. Water is bleeding it away.") }
         }
         return Response(.gravity)
     }

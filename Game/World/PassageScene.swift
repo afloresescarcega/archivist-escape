@@ -230,11 +230,7 @@ final class PassageScene {
         func batch(_ material: UnlitMaterial, _ build: (Workshop) -> Void) throws -> ModelEntity {
             let w = Workshop()
             build(w)
-            var shape = MeshDescriptor()
-            shape.positions = .init(w.mesh.positions)
-            shape.textureCoordinates = .init(w.mesh.uv)
-            shape.primitives = .triangles(w.mesh.triangles)
-            return ModelEntity(mesh: try MeshResource.generate(from: [shape]), materials: [material])
+            return ModelEntity(mesh: try w.mesh.resource(), materials: [material])
         }
         let blue = palette.tinted(palette.corridor, color: V(0.13, 0.28, 0.53))
         let glow = palette.tinted(palette.corona, color: V(1, 0.78, 0.42), opacity: 1)

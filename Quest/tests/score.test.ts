@@ -19,7 +19,7 @@ const PIECES: Piece[] = [
 
 test('every piece ships and loops in step with the others', () => {
   for (const piece of PIECES) {
-    expect(existsSync(new URL(`../music/${piece}.m4a`, import.meta.url)), piece).toBe(true)
+    expect(existsSync(new URL(`../../Game/Music/${piece}.m4a`, import.meta.url)), piece).toBe(true)
     expect(duration(piece) % CYCLE).toBe(0)
   }
 })

@@ -10,14 +10,6 @@ struct Folio: View {
             switch page {
             case .record(let index): record(index)
             case .manifest: manifest
-            case .hint:
-                header("Operator assistance", session.game.chapter.title)
-                prose(session.game.hint)
-                Divider()
-                Text(
-                    "Hold a pinch to carry. Release at a green rim to place. Use two hands or the dial to change scale."
-                )
-                .font(.system(size: 20)).foregroundStyle(Color.tide)
             case .settings: settings
             case .reset:
                 header("Local restoration", "Reset this chamber?")
@@ -30,32 +22,31 @@ struct Folio: View {
                     }
                 }
             case .farewell:
-                header("Passage complete   /   04 of 04", "The last index", close: false)
+                header("Passage complete   /   04 of 04", "The last index")
                 prose(
                     "The city fits in your hand. A kettle coming to the boil. A wheel skipping a tooth. A thousand people holding the same note.\n\nYou send the usual roll call. This time, you leave the line open."
                 )
+                if !session.choir.answer.isEmpty { prose(session.choir.answer) }
                 HStack {
-                    CommandButton(title: "Read fragments", symbol: "book") { session.showLog(session.latest) }
-                    CommandButton(title: "Return to title", symbol: "arrow.right", primary: true, action: leave)
+                    CommandButton(title: "Fragments", symbol: "book", action: session.openJournal)
+                    CommandButton(title: "Look around", symbol: "eye") { session.sheet = nil }
+                    CommandButton(title: "Title", symbol: "arrow.right", primary: true, action: leave)
                 }
             }
         }
         .frame(width: 556, alignment: .leading)
         .padding(36)
         .enamel()
+        .contentShape(.rect(cornerRadius: 32))
     }
 
-    @ViewBuilder private func header(_ eyebrow: String, _ title: String, close: Bool = true) -> some View {
-        HStack {
-            Inscription(eyebrow, size: 15)
-            Spacer()
-            if close {
-                RoundButton(title: "Close", symbol: "xmark") {
-                    session.sheet = session.game.chapter == .escaped ? .farewell : nil
-                }
-            }
-        }
+    @ViewBuilder private func header(_ eyebrow: String, _ title: String) -> some View {
+        Inscription(eyebrow, size: 15)
         Text(title).font(.system(size: 40, weight: .regular, design: .serif))
+    }
+
+    private func aside(_ text: String) -> some View {
+        Text(text).font(.system(size: 17, weight: .medium)).foregroundStyle(Color.gold)
     }
 
     private func prose(_ body: String) -> some View {
@@ -71,7 +62,17 @@ struct Folio: View {
                 Image(systemName: saved ? "diamond.fill" : "diamond")
                     .foregroundStyle(saved ? Color.tide : Color.gold)
                 VStack(alignment: .leading, spacing: 5) {
-                    Inscription(room.archive, size: 16)
+                    HStack {
+                        Inscription(room.archive, size: 16)
+                        Spacer()
+                        let voices = session.choir.count(in: room)
+                        let sights = session.vigil.count(in: room)
+                        Text(
+                            "\(voices) / \(Resident.of(room).count) voices   \(sights) / \(Sighting.in(room).count) sights"
+                        )
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color.gold.opacity(voices + sights > 0 ? 1 : 0.5))
+                    }
                     Text(saved ? room.operatorNote : "Awaiting transfer")
                         .font(.system(size: 21, design: .serif))
                         .foregroundStyle(Color.parchment.opacity(saved ? 1 : 0.6))
@@ -79,6 +80,7 @@ struct Folio: View {
                 }
             }
         }
+        aside("Toss this page away when you’re done.")
     }
 
     @ViewBuilder private func record(_ index: Int) -> some View {
@@ -87,18 +89,9 @@ struct Folio: View {
         Text(record.source).font(.system(size: 18, weight: .medium)).foregroundStyle(Color.tide)
         prose("“\(record.text)”")
         Divider().overlay(Color.gold.opacity(0.42))
-        HStack {
-            RoundButton(title: "Previous fragment", symbol: "chevron.left") { session.showLog(index - 1) }.disabled(
-                index == 0)
-            Spacer()
-            ForEach(0...session.latest, id: \.self) { n in
-                Image(systemName: n == index ? "diamond.fill" : "diamond").foregroundStyle(Color.gold).font(
-                    .footnote)
-            }
-            Spacer()
-            RoundButton(title: "Next fragment", symbol: "chevron.right") { session.showLog(index + 1) }.disabled(
-                index == session.latest)
-        }
+        aside(
+            session.game.chapter == .escaped
+                ? "Toss this page away." : "Toss this page away. Pull another from the book.")
     }
 
     @ViewBuilder private var settings: some View {
@@ -111,7 +104,7 @@ struct Folio: View {
                 session.recenter += 1
                 session.sheet = nil
             }
-            if !session.game.sealed {
+            if !session.game.sealed && session.game.chapter != .escaped {
                 CommandButton(title: "Reset chamber", symbol: "arrow.counterclockwise") { session.sheet = .reset }
             }
         }

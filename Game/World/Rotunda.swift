@@ -134,7 +134,10 @@ extension Workshop {
             let pos = radial(angle) * dice.value(7.5, 24) + up * dice.value(-6, 10)
             let s = dice.value(0.02, 0.5)
             let spin = turn(dice.value(0, tau)) * turn(dice.value(0, tau), right)
-            box(pos, V(s, s * dice.value(0.6, 2.6), s), i % 5 == 0 ? .bronze : .slate, spin)
+            let size = V(s, s * dice.value(0.6, 2.6), s)
+            // Keep the bay behind the player clear, where the night comes apart.
+            if pos.z > 0 && abs(pos.x) < 0.2 * pos.z { continue }
+            box(pos, size, i % 5 == 0 ? .bronze : .slate, spin)
             if i % 8 == 0 { box(pos + up * s * 1.44, V(s * 0.42, 0.022, s * 0.5), .amber, spin) }
         }
     }
