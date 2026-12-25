@@ -1,4 +1,4 @@
-"""Compose and render the music for the Quest game.
+"""Compose and render the music for both versions of the game.
 
 Every piece shares one tempo (60 BPM), one key (D) and one 12-bar chord cycle, so
 any two of them stay in step and in tune while the game crossfades between them.
@@ -27,7 +27,7 @@ BAR = 4  # Seconds, and beats.
 CYCLE = 12 * BAR
 PAD = 0.25  # Extra loop on each end of the file, to hide the encoder's padding.
 HERE = Path(__file__).parent
-OUT = Path("Quest/music")
+OUT = Path("Game/Music")
 
 EXPORTS = Path.home() / "Music/GarageBand"
 

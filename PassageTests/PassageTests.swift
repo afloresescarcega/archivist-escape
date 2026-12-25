@@ -2,31 +2,101 @@ import XCTest
 
 final class PassageTests: XCTestCase {
     @MainActor
-    func testCover() {
+    private func launch(_ arguments: String...) -> XCUIApplication {
+        continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-passage-test"]
+        app.launchArguments = ["-passage-test"] + arguments
         app.launch()
-        let enter = app.buttons["begin"]
-        XCTAssertTrue(enter.waitForExistence(timeout: 30))
-        app.buttons["Field guide"].tap()
-        XCTAssertTrue(app.buttons["Close guide"].waitForExistence(timeout: 5))
-        app.buttons["Close guide"].tap()
-        XCTAssertTrue(enter.isHittable)
+        XCTAssertTrue(app.buttons["begin"].waitForExistence(timeout: 30))
+        return app
     }
 
     @MainActor
-    func testJournalAndRestore() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-passage-test"]
-        app.launch()
-        for id in [
-            "begin", "Fragments", "Close", "Clue", "Close", "Lift prism", "Shrink", "Pause", "Return to title",
-        ] {
-            let button = app.buttons[id].firstMatch
-            XCTAssertTrue(button.waitForExistence(timeout: 15))
-            button.tap()
-        }
+    func testCover() {
+        let app = launch()
+        app.buttons["Field guide"].tap()
+        XCTAssertTrue(app.buttons["Close guide"].waitForExistence(timeout: 5))
+        app.buttons["Close guide"].tap()
+        XCTAssertTrue(app.buttons["begin"].isHittable)
+    }
+
+    // The app plays itself with made-up pinches. A test runner has no wrists and one steady hand,
+    // but this goes through the same code as real hands, on the real scene.
+    @MainActor
+    private func rehearse(from room: Int, to title: String) {
+        let app = launch("-room", String(room), "-rehearse")
+        app.buttons["begin"].tap()
+        let arrived = app.staticTexts[title].firstMatch
+        XCTAssertTrue(arrived.waitForExistence(timeout: 120), "Never reached \(title)")
+    }
+
+    @MainActor func testScriptorium() { rehearse(from: 0, to: "THE CISTERN") }
+    @MainActor func testCistern() { rehearse(from: 1, to: "THE MERIDIAN") }
+    @MainActor func testMeridian() { rehearse(from: 2, to: "THE CONFLUENCE") }
+    @MainActor func testConfluence() { rehearse(from: 3, to: "THE STARTING TABLE") }
+    @MainActor func testTableAndFarewell() { rehearse(from: 4, to: "The last index") }
+
+    // Aims at a point in the room, measured from the player's eyes. Only flat views can be tapped
+    // directly, so this looks along a line through the plaque, which hangs at a known place.
+    // The runner tilts the plaque's surface the wrong way, and `up` allows for that.
+    @MainActor
+    private func aim(_ target: SIMD3<Double>, in app: XCUIApplication) -> XCUICoordinate {
+        let plaque = app.descendants(matching: .any)["plaque"].firstMatch
+        let center = SIMD3(0, -0.4, -1.035)
+        let tilt = atan2(0.4, 1.035)
+        let up = SIMD3(0, cos(tilt), sin(tilt))
+        let normal = SIMD3(0, -sin(tilt), cos(tilt))
+        let hit = target * ((center * normal).sum() / (target * normal).sum()) - center
+        let height = 0.5 * plaque.frame.height / plaque.frame.width
+        return plaque.coordinate(withNormalizedOffset: .init(dx: hit.x / 0.5, dy: (hit * up).sum() / height))
+    }
+
+    // A pinch-drag. The runner also turns vertical movement upside down.
+    @MainActor
+    private func pull(_ target: SIMD3<Double>, by move: SIMD3<Double>, in app: XCUIApplication) {
+        aim(target, in: app)
+            .press(forDuration: 0.2, thenDragTo: aim(target + move * SIMD3(1, -1, 1), in: app))
+    }
+
+    @MainActor
+    private func expect(_ app: XCUIApplication, says text: String) {
+        let plaque = app.descendants(matching: .any)["plaque"].firstMatch
+        let said = expectation(for: .init(format: "label CONTAINS %@", text), evaluatedWith: plaque)
+        XCTAssertEqual(XCTWaiter.wait(for: [said], timeout: 10), .completed, "The plaque says \(plaque.label)")
+    }
+
+    @MainActor
+    func testPinches() {
+        let app = launch()
+        app.buttons["begin"].tap()
+        let plaque = app.descendants(matching: .any)["plaque"].firstMatch
+        XCTAssertTrue(plaque.waitForExistence(timeout: 20))
+        // A tap on the plaque asks for help, and answers in a caption.
+        plaque.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["caption"].firstMatch.waitForExistence(timeout: 5))
+        pull(Room.prism, by: SIMD3(0.7, 0.3, 0.3), in: app)
+        expect(app, says: "Shake what you’re holding")
+        // Pull a page from the book, then throw it away.
+        pull(Room.book, by: SIMD3(0.1, -0.4, 0.2), in: app)
+        let page = app.staticTexts["Ila Venn"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        page.coordinate(withNormalizedOffset: .zero)
+            .press(forDuration: 0.1, thenDragTo: page.coordinate(withNormalizedOffset: .init(dx: 8, dy: 0)))
+        XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+        expect(app, says: "Shake what you’re holding")
+    }
+
+    @MainActor
+    func testPauseAndRestore() {
+        let app = launch()
+        app.buttons["begin"].tap()
+        expect(app, says: "Take the prism")
+        pull(Room.prism, by: SIMD3(0.7, 0.3, 0.3), in: app)
+        expect(app, says: "Shake what you’re holding")
+        pull(Room.seal, by: SIMD3(0, -0.4, 0), in: app)
+        XCTAssertTrue(app.staticTexts["Passage paused"].waitForExistence(timeout: 5))
+        app.switches["Reduce motion"].firstMatch.tap()
+        app.buttons["Return to title"].firstMatch.tap()
         XCTAssertTrue(app.buttons["begin"].waitForExistence(timeout: 10))
         app.terminate()
         app.launchArguments.append("-restore")
@@ -35,101 +105,18 @@ final class PassageTests: XCTestCase {
         XCTAssertTrue(resume.waitForExistence(timeout: 15))
         XCTAssertEqual(resume.label, "Continue")
         resume.tap()
-        XCTAssertTrue(app.staticTexts["¼×"].waitForExistence(timeout: 15))
-        XCTAssertEqual(app.buttons["cradle"].label, "Put back")
-        app.buttons["Pause"].tap()
-        app.buttons["Reset chamber"].tap()
-        app.buttons["Reset room"].tap()
-        XCTAssertTrue(app.buttons["Lift prism"].waitForExistence(timeout: 5))
+        expect(app, says: "Shake what you’re holding")
+        pull(Room.seal, by: SIMD3(0, -0.4, 0), in: app)
+        XCTAssertEqual(app.switches["Reduce motion"].firstMatch.value as? String, "1")
+        app.buttons["Reset chamber"].firstMatch.tap()
+        app.buttons["Reset room"].firstMatch.tap()
+        expect(app, says: "Take the prism")
     }
+}
 
-    @MainActor
-    func testReducedCrossing() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-passage-test"]
-        app.launch()
-        func tap(_ id: String) {
-            let button = app.buttons[id].firstMatch
-            XCTAssertTrue(button.waitForExistence(timeout: 15))
-            button.tap()
-        }
-        tap("begin")
-        tap("Pause")
-        let reduce = app.switches["Reduce motion"].firstMatch
-        XCTAssertTrue(reduce.waitForExistence(timeout: 5))
-        reduce.tap()
-        for id in ["Resume", "Lift prism", "Shrink", "receiver", "Serialize names", "Close", "Cross passage"] {
-            tap(id)
-        }
-        XCTAssertTrue(app.buttons["Flood"].firstMatch.waitForExistence(timeout: 4))
-        tap("cradle")
-        XCTAssertTrue(app.buttons["Shrink"].firstMatch.waitForExistence(timeout: 5))
-    }
-
-    @MainActor
-    func testEscape() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-passage-test"]
-        app.launch()
-        func tap(_ id: String) {
-            let control = app.buttons[id].firstMatch
-            guard control.waitForExistence(timeout: 15) else {
-                print(app.debugDescription.prefix(6000))
-                XCTFail("Missing button " + id)
-                return
-            }
-            control.tap()
-        }
-        tap("begin")
-        tap("Carry crystal")
-        XCTAssertTrue(app.staticTexts["Awaiting transfer"].firstMatch.waitForExistence(timeout: 5))
-        tap("Close")
-        XCTAssertTrue(app.descendants(matching: .any)["Carry Index prism"].firstMatch.waitForExistence(timeout: 5))
-        tap("Lift prism")
-        tap("Shrink")
-        tap("receiver")
-        tap("Serialize names")
-        tap("Close")
-        tap("Cross passage")
-        // The sealed room has no cradle. Its successor must only expose one when input is live.
-        XCTAssertTrue(app.buttons["cradle"].firstMatch.waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["Flood"].firstMatch.waitForExistence(timeout: 3))
-        for id in [
-            "cradle", "Shrink", "middle", "Flood", "middle", "Enlarge", "Enlarge", "receiver",
-            "Serialize watersheds", "Close", "Cross passage",
-        ] { tap(id) }
-        tap("Gravity down")
-        XCTAssertTrue(app.buttons["Gravity up"].waitForExistence(timeout: 4))
-        tap("cradle")
-        tap("Enlarge")
-        XCTAssertTrue(app.staticTexts["4×"].waitForExistence(timeout: 4))
-        tap("middle")
-        XCTAssertEqual(app.buttons["middle"].label, "Plumb weight")
-        tap("middle")
-        tap("Shrink")
-        XCTAssertTrue(app.staticTexts["1×"].waitForExistence(timeout: 3))
-        tap("Shrink")
-        XCTAssertTrue(app.staticTexts["¼×"].waitForExistence(timeout: 3))
-        for id in ["receiver", "Gravity up", "Serialize voices", "Close", "Cross passage"] { tap(id) }
-        for id in [
-            "cradle", "Shrink", "middle", "Flood", "middle", "receiver", "Gravity up", "Drain", "Serialize passage",
-            "Close", "Cross passage",
-        ] { tap(id) }
-        tap("Shrink")
-        tap("Shrink")
-        tap("Carry crystal")
-        XCTAssertTrue(
-            app.staticTexts["I found my own name on the last ferry list. They paid my fare."]
-                .waitForExistence(timeout: 5))
-        tap("Close")
-        tap("Escape")
-        tap("Read fragments")
-        XCTAssertTrue(app.staticTexts["Ila Venn"].waitForExistence(timeout: 4))
-        tap("Close")
-        tap("Return to title")
-        XCTAssertTrue(app.buttons["begin"].waitForExistence(timeout: 10))
-    }
-
+// Where things are in the Scriptorium.
+private enum Room {
+    static let prism = SIMD3(-0.635, -0.112, -1.58)
+    static let book = SIMD3(-1.12, -0.03, -1.46)
+    static let seal = SIMD3(0, -0.5, -0.62)
 }

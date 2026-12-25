@@ -93,7 +93,7 @@ struct Cover: View {
             Button("Cancel", role: .cancel) {}
             Button("Start over", role: .destructive) { enter(restart: true) }
         } message: {
-            Text("Your saved chamber and recovered fragments will be cleared.")
+            Text("Your saved chamber, recovered fragments and the voices you’ve met will be cleared.")
         }
     }
 
@@ -128,7 +128,7 @@ struct Cover: View {
 struct FieldGuide: View {
     let close: () -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 15) {
             HStack {
                 Inscription("Operator handbook")
                 Spacer()
@@ -136,22 +136,28 @@ struct FieldGuide: View {
             }
             Text("Working the index").font(.system(size: 40, design: .serif))
             row(
-                "hand.tap", "Lift and place",
-                "Pinch and hold an object. Drag it to a green rim and let go. You can also tap the labels.")
-            row(
-                "arrow.up.and.down", "Change scale",
-                "Use two pinches to stretch or shrink a lifted object, or tap minus and plus.")
-            row(
-                "waveform.path.ecg", "Keep the grid alive",
-                "Restore each room and serialize its records. Pinch the four diamonds to inspect your carry crystal. Progress saves automatically."
+                "hand.pinch", "Use your hands",
+                "There are no buttons in the rooms. Pinch and hold to take hold of things. Carry them, turn them, or pull them toward you: the book, the open arch, the brass seal that pauses."
             )
             row(
-                "book", "Listen for others",
-                "Open the floating book to read surviving fragments. Use the question mark for a clue or the pause control to recenter."
+                "arrow.up.left.and.arrow.down.right", "Change scale",
+                "Hold an object with one hand, pinch with the other and stretch.")
+            row(
+                "bell", "Listen to the locks",
+                "Some locks show a row of rings. Shake or tap the object you’re holding at each size, in the order the bead runs."
             )
+            row(
+                "magnifyingglass", "Look outside",
+                "Take the reading glass from under the book and hold it up to a window. Keep it steady on anything that seems wrong."
+            )
+            row(
+                "ear", "Ask for help",
+                "Cup a hand to your ear, or pinch the plaque on the table. Do it again to hear more. Lights in the room are residents. Reach out and touch one, or pinch it."
+            )
+            row("doc.plaintext", "Finish with a page", "Pinch it and toss it away. Progress saves automatically.")
         }
-        .frame(width: 572)
-        .padding(39)
+        .frame(width: 640)
+        .padding(.horizontal, 39).padding(.vertical, 28)
         .enamel()
     }
     private func row(_ symbol: String, _ title: String, _ body: String) -> some View {

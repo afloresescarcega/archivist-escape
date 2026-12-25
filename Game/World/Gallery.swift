@@ -2,88 +2,6 @@ import Foundation
 import RealityKit
 import simd
 
-#if os(macOS)
-    import AppKit
-    private typealias Pigment = NSColor
-#else
-    import UIKit
-    private typealias Pigment = UIColor
-#endif
-
-@MainActor
-struct Palette {
-    let directory: URL
-    let corridor: TextureResource
-    let corona: TextureResource
-    let shaft: TextureResource
-    let sky: TextureResource
-    let surfaces: TextureResource
-    let halo: TextureResource
-    let water: TextureResource
-    let clouds: TextureResource
-
-    init(in directory: URL) async throws {
-        func texture(_ name: String) async throws -> TextureResource {
-            try await TextureResource(contentsOf: directory.appendingPathComponent(name + ".png"))
-        }
-        self.directory = directory
-        sky = try await texture("Pelagos")
-        surfaces = try await texture("Finishes")
-        halo = try await texture("Halo")
-        water = try await texture("Undertow")
-        clouds = try await texture("Cloudbank")
-        shaft = try await texture("Daybreak")
-        corridor = try await texture("Aether")
-        corona = try await texture("Corona")
-    }
-
-    func tinted(_ texture: TextureResource, color: V, opacity: Float? = nil) -> UnlitMaterial {
-        var material = UnlitMaterial(applyPostProcessToneMap: false)
-        let pigment = Pigment(red: CGFloat(color.x), green: CGFloat(color.y), blue: CGFloat(color.z), alpha: 1)
-        material.color = .init(tint: pigment, texture: .init(texture))
-        material.faceCulling = .none
-        if let opacity {
-            material.blending = .transparent(opacity: .init(floatLiteral: opacity))
-            material.writesDepth = false
-        }
-        return material
-    }
-
-    func material(for part: Part, in chapter: Chapter) -> UnlitMaterial {
-        var material = UnlitMaterial(applyPostProcessToneMap: false)
-        material.faceCulling = [.sky, .warm, .cool, .mist].contains(part) ? .none : .back
-        switch part {
-        case .sky:
-            let tints: [V] = [
-                [0.82, 0.9, 0.92], [0.52, 0.82, 1], [0.94, 0.69, 0.86], [1, 0.51, 0.37], [0.7, 0.85, 0.95],
-                [0.7, 0.85, 0.95],
-            ]
-            let color = tints[chapter.rawValue]
-            material.color = .init(
-                tint: Pigment(red: CGFloat(color.x), green: CGFloat(color.y), blue: CGFloat(color.z), alpha: 1),
-                texture: .init(sky))
-        case .warm, .cool:
-            let tint =
-                part == .warm
-                ? Pigment(red: 1, green: 0.68, blue: 0.19, alpha: 1)
-                : Pigment(red: 0.25, green: 1, blue: 0.88, alpha: 1)
-            material.color = .init(tint: tint, texture: .init(halo))
-            material.blending = .transparent(opacity: 1.0)
-            material.writesDepth = false
-        case .beyond:
-            return tinted(corridor, color: V(0.17, 0.29, 0.53))
-        case .shafts:
-            return tinted(shaft, color: Illumination(chapter).tint, opacity: 0.31)
-        case .mist:
-            material.color.texture = .init(clouds)
-            material.blending = .transparent(opacity: 0.57)
-            material.writesDepth = false
-        default: material.color.texture = .init(surfaces)
-        }
-        return material
-    }
-}
-
 @MainActor
 final class Gallery {
     let root = Entity()
@@ -95,14 +13,25 @@ final class Gallery {
     private(set) var lightmapped = false
     var grip: Grip?
     var suspended: V?
+    var toss: Toss?
+    var tumble = up
+    var settle: ((Command) -> Archive)?
+    var docking: Site?  // The mount that would accept the held object now.
+    var onRing: ((V) -> Void)?
+    var onRebound: ((V, Float) -> Void)?
     private var elapsed: Float = 0
     private var drift: Float = 0
     private var millAngle: Float = 0
     private var transferTime: Float?
+    private var transferFrom = Layout.arch
+    private var crystal: V?
+    private var gust: Float = 0
     private(set) var tide: Tide?
+    let outside: Outside
 
     init(_ initial: Archive, palette: Palette) async throws {
         game = initial
+        outside = try await Outside(palette: palette, chapter: initial.chapter)
         let url = palette.directory.appendingPathComponent(Illumination.name(initial.chapter))
         let geometry = Task.detached(priority: .userInitiated) { Blueprint(initial) }
         let texture: TextureResource?
@@ -132,18 +61,14 @@ final class Gallery {
         }
         for layer in blueprint.layers {
             try Task.checkCancellation()
-            var shape = MeshDescriptor(name: layer.part.rawValue)
-            shape.positions = .init(layer.mesh.positions)
-            shape.textureCoordinates = .init(layer.mesh.uv)
-            shape.primitives = .triangles(layer.mesh.triangles)
             let key: Part
             switch layer.part {
-            case .sky, .warm, .cool, .mist, .shafts, .beyond: key = layer.part
+            case .sky, .warm, .cool, .mist, .shafts: key = layer.part
             case .highMist: key = .mist
             default: key = layer.part.receivesLightmap ? .hall : .artifact
             }
             if materials[key] == nil { materials[key] = palette.material(for: key, in: initial.chapter) }
-            let model = ModelEntity(mesh: try MeshResource.generate(from: [shape]), materials: [materials[key]!])
+            let model = ModelEntity(mesh: try layer.mesh.resource(), materials: [materials[key]!])
             model.position = layer.position
             model.name = layer.part.rawValue
             if let parent = layer.parent {
@@ -163,6 +88,10 @@ final class Gallery {
             draws += 2
             tide = basin
         }
+        root.addChild(outside.root)
+        architecture.addChild(outside.spill)
+        triangles += outside.triangles
+        draws += outside.draws
         #if os(visionOS)
             configureTargets()
         #endif
@@ -189,6 +118,7 @@ final class Gallery {
         }
         if state.sealed && !old.sealed && animated {
             transferTime = 0
+            transferFrom = parts[.prism]?.position ?? Layout.arch
         } else if !animated {
             transferTime = nil
         }
@@ -206,10 +136,11 @@ final class Gallery {
             && (state.site != old.site || state.measure != old.measure || state.flooded != old.flooded
                 || state.inverted != old.inverted)
         if state.site != .hand { suspended = nil }
+        if toss != nil && (state.site != .hand || !animated) { endToss() }
         if let p = suspended { suspended = Grip.restingPoint(p, size: state.measure) }
         if let grip, let model = parts[.artifact], state.site == .hand {
             moveGrip(to: model.position, over: grip.target(at: model.position, in: state), state: state)
-        } else if grip == nil && (travel || !animated) {
+        } else if grip == nil && toss == nil && (travel || !animated) {
             place(
                 .artifact, at: suspended ?? Layout.position(state), scale: state.apparent.factor, animated: travel,
                 duration: 0.35)
@@ -217,6 +148,45 @@ final class Gallery {
         let spin = state.inverted ? turn(.pi, front) : turn(0)
         parts[.outer]?.orientation = spin * turn(-0.41)
         parts[.inner]?.orientation = spin * turn(0.74) * turn(0.45, right)
+        retarget()
+    }
+
+    // Life support frees the crystal in the arch.
+    var loose: Bool { game.solved && !game.sealed }
+
+    // Follows a hand that has hold of the crystal. Nil lets it drift back to the arch.
+    func haulCrystal(_ at: V?, animated: Bool) {
+        crystal = at
+        if !animated { moveCrystal(to: at ?? Layout.arch, 1) }
+    }
+
+    private func moveCrystal(to: V, _ f: Float) {
+        guard let prism = parts[.prism] else { return }
+        prism.position += (to - prism.position) * f
+        // It shrinks as it comes, from a landmark to something you can carry.
+        let near = simd_length(Layout.carrier)
+        let away = simd_clamp(
+            (simd_length(prism.position) - near) / (simd_length(Layout.arch) - near), 0, 1)
+        prism.scale = V(repeating: Layout.cargoScale + (1 - Layout.cargoScale) * away)
+    }
+
+    // Shows how far something has been hauled, from 0 to 1.
+    func strain(_ part: Part, _ amount: Float) {
+        guard let model = parts[part] else { return }
+        if part == .model {
+            model.position.y = 0.045 * amount
+        } else {
+            model.scale = V(repeating: 1 + (part == .passage ? 0.45 : 0.25) * amount)
+        }
+    }
+
+    // A ring sets the loose pages and the orrery moving.
+    func stir() { gust = 1 }
+
+    // The point the water feels when the archivist carries an object.
+    var heldObjectBottom: V? {
+        guard game.site == .hand, let model = parts[.artifact] else { return nil }
+        return model.position - up * (0.115 * model.scale.y)
     }
 
     func place(_ part: Part, at position: V, scale: Float = 1, animated: Bool, duration: Double) {
@@ -233,10 +203,13 @@ final class Gallery {
 
     func animate(_ dt: TimeInterval) {
         let step = min(0.05, Float(dt))
+        outside.update(step, game: game, artifact: parts[.artifact])
+        stepToss(step)
         elapsed += step
         let t = elapsed
         let direction: Float = game.inverted ? -1 : 1
-        drift += step * direction
+        gust *= exp(-1.4 * step)
+        drift += step * direction * (1 + 26 * gust)
         parts[.mist]?.orientation = turn(0.019 * t)
         parts[.mist]?.position.y = 0.3 * sin(t * 0.19)
         parts[.highMist]?.orientation = turn(-0.008 * t)
@@ -249,7 +222,7 @@ final class Gallery {
             turnWheels()
         }
         parts[.papers]?.orientation = turn(drift * 0.018)
-        parts[.papers]?.position.y = 0.14 * sin(t * 0.41) + (game.inverted ? 0.48 : 0)
+        parts[.papers]?.position.y = 0.14 * sin(t * 0.41) + (game.inverted ? 0.48 : 0) + 0.22 * gust
         parts[.wreckage]?.orientation = turn(-t * 0.004)
         parts[.outer]?.orientation = turn(-0.46 + 0.36 * sin(t * 0.23)) * turn(drift * 0.149, front)
         parts[.inner]?.orientation =
@@ -258,7 +231,9 @@ final class Gallery {
             serialize(time + step)
         } else if !game.sealed {
             parts[.prism]?.orientation = turn(t * 0.16)
-            parts[.prism]?.position.y = Layout.arch.y + 0.029 * sin(t * 0.97)
+            // Once it's loose it bobs harder, asking to be taken.
+            let bob = loose ? 0.075 * sin(t * 2.1) : 0.029 * sin(t * 0.97)
+            moveCrystal(to: crystal ?? Layout.arch + up * bob, 1 - exp(-(crystal == nil ? 5 : 18) * step))
         }
         parts[.journal]?.position.y = Layout.journal.y + 0.012 * sin(t * 0.82)
     }
@@ -271,13 +246,15 @@ final class Gallery {
     }
 
     private func serialize(_ time: Float) {
+        let span = simd_distance(Layout.carrier, transferFrom)
+        let start = min(1, span / 2) * (1 - Layout.cargoScale) + Layout.cargoScale
         let phase = min(1, time / 1.84)
         let eased = phase * phase * (3 - 2 * phase)
-        let offset = (Layout.carrier - Layout.arch) * eased + up * (0.48 * sin(phase * .pi))
+        let offset = (Layout.carrier - transferFrom) * eased + up * (min(0.48, span * 0.2) * sin(phase * .pi))
         parts[.stream]?.orientation = turn(phase * tau)
         for part in [Part.stream, .prism] {
-            parts[part]?.position = Layout.arch + offset
-            parts[part]?.scale = V(repeating: 1 + (Layout.cargoScale - 1) * eased)
+            parts[part]?.position = transferFrom + offset
+            parts[part]?.scale = V(repeating: start + (Layout.cargoScale - start) * eased)
         }
         if phase >= 0.5 { parts[.passage]?.isEnabled = true }
         if phase >= 1 {
@@ -291,11 +268,20 @@ final class Gallery {
         }
     }
 
+    private var listening = true  // Whether hands can reach anything in the room.
+
     func enableTargets(_ value: Bool) {
+        listening = value
+        retarget()
+    }
+
+    private func retarget() {
         #if os(visionOS)
-            for part in parts.values where part.components.has(InputTargetComponent.self) {
-                part.components[InputTargetComponent.self]?.isEnabled = value
-                part.components[AccessibilityComponent.self]?.isAccessibilityElement = value
+            for (part, model) in parts where model.components.has(InputTargetComponent.self) {
+                let on = listening && (part != .prism || loose)
+                if model.components[InputTargetComponent.self]?.isEnabled != on {
+                    model.components[InputTargetComponent.self]?.isEnabled = on
+                }
             }
         #endif
     }
@@ -304,28 +290,25 @@ final class Gallery {
         private func configureTargets() {
             func target(_ part: Part, _ size: V, at center: V = .zero) {
                 guard let model = parts[part] else { return }
-                let shape = ShapeResource.generateBox(size: size).offsetBy(translation: center)
-                model.components.set(
-                    CollisionComponent(shapes: [shape], mode: .trigger, filter: .init(group: [], mask: [])))
-                model.components.set(InputTargetComponent())
-                model.components.set(HoverEffectComponent())
+                model.takesHands(.generateBox(size: size).offsetBy(translation: center))
             }
-            func describe(_ part: Part, label: LocalizedStringResource) {
-                var access = AccessibilityComponent()
-                access.isAccessibilityElement = true
-                access.label = label
-                parts[part]?.components.set(access)
-            }
-            describe(.artifact, label: "Carry \(game.chapter.artifact)")
-            describe(.receiver, label: "Place in \(game.chapter.receiver)")
             target(.artifact, V(0.296, 0.342, 0.285))
             target(.journal, V(0.291, 0.224, 0.104))
             target(.carrier, V(0.233, 0.337, 0.19))
-            for (part, site) in [(Part.cradle, Site.cradle), (.middle, .middle), (.receiver, .receiver)] {
-                target(part, V(0.435, 0.32, 0.4), at: Layout.socket(site) + up * 0.019)
-            }
+            target(.prism, V(0.75, 1, 0.6))
             target(.passage, V(1.69, 1.88, 0.12))
             target(.model, V(0.178, 0.18, 0.093), at: Layout.table + V(0, 0.095, 0.315))
         }
     #endif
 }
+
+#if os(visionOS)
+    extension Entity {
+        // Lets eyes rest on this and hands take hold of it.
+        func takesHands(_ shape: ShapeResource, hover: Bool = true) {
+            components.set(CollisionComponent(shapes: [shape], mode: .trigger, filter: .init(group: [], mask: [])))
+            components.set(InputTargetComponent())
+            if hover { components.set(HoverEffectComponent()) }
+        }
+    }
+#endif

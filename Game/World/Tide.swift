@@ -187,13 +187,7 @@ final class Tide {
         caps = try Whitecaps()
         var water = UnlitMaterial(applyPostProcessToneMap: false)
         water.faceCulling = .none
-        let sampler = MTLSamplerDescriptor()
-        sampler.sAddressMode = .repeat
-        sampler.tAddressMode = .repeat
-        sampler.minFilter = .linear
-        sampler.magFilter = .linear
-        sampler.mipFilter = .linear
-        water.color.texture = .init(palette.water, sampler: .init(sampler))
+        water.color.texture = palette.sampled(palette.water, .repeat)
         water.blending = .transparent(opacity: 0.69)
         water.writesDepth = false
         var foam = UnlitMaterial(applyPostProcessToneMap: false)
@@ -233,6 +227,23 @@ final class Tide {
         guard !atRest else { return }
         if waves.count >= 7 { waves.removeFirst() }
         waves.append(Wave(center: UV(impact.point.x, impact.point.z), strength: impact.energy))
+    }
+
+    // Rings travel over the water too.
+    func ripple(at p: V, _ strength: Float) {
+        guard !atRest, active else { return }
+        if waves.count >= 7 { waves.removeFirst() }
+        waves.append(Wave(center: UV(p.x, p.z), strength: strength))
+    }
+
+    // The spot on the surface a hand has reached for, looking from `eye` along `direction`.
+    func meet(_ eye: V, _ direction: V) -> V? {
+        guard active, abs(direction.y) > 0.02 else { return nil }
+        let t = (level - eye.y) / direction.y
+        let at = eye + direction * t
+        let overDesk = level < 0 && simd_length(UV(at.x, at.z + 1.56)) < 1
+        guard t > 0, !overDesk, simd_length(UV(at.x, at.z)) < 5.6 else { return nil }
+        return at
     }
 
     private func redraw(_ inverted: Bool) {

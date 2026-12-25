@@ -765,7 +765,7 @@ export class Stage {
     choir.sing(beats)
     this.feel(this.drag?.pointer ?? null, 0.8, 90)
     if (this.reduced) return
-    choir.ripple(at, 3.4)
+    choir.ripple(at, 3.4, this.head.toArray() as V)
     this.current?.stir()
     this.current?.tide?.ripple(at, 1)
   }

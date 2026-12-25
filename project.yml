@@ -15,13 +15,14 @@ targets:
     type: application
     platform: visionOS
     sources:
-      - Game
+      - path: Game
+        excludes: [Resources/Drift.m4a]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.afloresescarcega.LastIndex
         PRODUCT_NAME: LastIndex
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_NSHandsTrackingUsageDescription: "Let the Cistern make ripples and droplets where your fingers touch the water. You can play without hand tracking."
+        INFOPLIST_KEY_NSHandsTrackingUsageDescription: "Touch the water, reach out to the drifting lights and cup a hand to your ear for a hint. You can play without hand tracking."
         INFOPLIST_KEY_CFBundleDisplayName: The Last Index
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsMultipleScenes: YES

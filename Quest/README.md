@@ -2,9 +2,9 @@
 
 **[Play it in your headset's browser](https://afloresescarcega.github.io/archivist-escape/)**
 
-This folder ports the visionOS game to Quest 3 as a WebXR app. It runs in the Meta Quest Browser as a full immersive-vr session, with the same four chambers, harder locks you work by hand, and the same crossings, water, writing, art and sound. It also runs on a computer screen with a mouse.
+This folder ports the visionOS game to Quest 3 as a WebXR app. It runs in the Meta Quest Browser as a full immersive-vr session, with the same chambers, machines, residents, crossings, writing, art, music and sound. It also runs on a computer screen with a mouse.
 
-The port reuses the original assets directly. Vite serves `../Game/Resources`, so the textures, baked lighting and sound effects are the same files the visionOS app ships. The [music](#music) is new here. The procedural architecture is a line-for-line TypeScript port of the Swift generators. The tests check that every lit layer produces exactly the vertex counts recorded in the baked lightmaps.
+The port reuses the original assets directly. Vite serves `../Game/Resources` and `../Game/Music`, so the textures, baked lighting, sound effects and [music](#music) are the same files the visionOS app ships. The procedural architecture is a line-for-line TypeScript port of the Swift generators. The tests check that every lit layer produces exactly the vertex counts recorded in the baked lightmaps.
 
 ## Play on a Quest 3
 
@@ -47,7 +47,7 @@ A page of settings and the farewell still have a few controls, such as sound and
 
 ## The machines
 
-This version has harder rooms than the visionOS game. The rules are in [src/engine/archive.ts](src/engine/archive.ts) and [src/engine/hands.ts](src/engine/hands.ts).
+The rules match the visionOS game. They are in [src/engine/archive.ts](src/engine/archive.ts) and [src/engine/hands.ts](src/engine/hands.ts).
 
 - **Listening locks.** The Scriptorium, the Meridian and the Confluence show a row of rings above the right mount. Ring the object at each of those sizes, in the order the bead runs, to open the lock. Reversed gravity reverses the phrase.
 - **The skipping valve.** The wheel in the water rooms cracks like a safe. Crank it until it skips, then turn back at once to catch the pin. Three catches in a row open the intake. Turn back too early and a pin slips. One full turn drains the room.
@@ -55,8 +55,6 @@ This version has harder rooms than the visionOS game. The rules are in [src/engi
 - **Charge that runs down.** The Meridian's spring and the Confluence's roof lock hold for 40 seconds. The ticking speeds up as they fade. The spring waits until you lift the weight off its plate. If you run out of time, wind it again.
 
 ## Play with it
-
-These interactions exist only in this version so far.
 
 - **Throw and catch.** Let go of an object mid-swing. It tumbles, rebounds where the fold begins and settles, and a mount that would accept it will catch it. Grab it again in flight if you're quick.
 - **Meet the residents.** Twenty-four people linger as small lights, six to a room. Point at one to call it closer, then select or touch it. Some are out from the start. Others wait for a scale, high water, reversed gravity or a ring. They hum so you can find them by ear, and a third whisper at your ear hints at whoever is missing. Once a room's life support is on, everyone still hiding comes out, and the plaque on the table says where to look.
@@ -78,7 +76,7 @@ The title page, each room, the starting table and the place beyond the last door
 
 Four layers play over any room: `flood` for high water, `inverted` for reversed gravity, `tension` while a spring runs down and `sealed` once a room is saved. The music drops back while you read a page.
 
-Every piece shares one tempo, key and 12-bar chord cycle, and they all run against one clock. A crossing fades between rooms on the same bar and chord. [src/engine/score.ts](src/engine/score.ts) picks the pieces and [src/music.ts](src/music.ts) plays them, keeping only the current room, its layers and the next room in memory.
+Every piece shares one tempo, key and 12-bar chord cycle, and they all run against one clock. A crossing fades between rooms on the same bar and chord. [src/engine/score.ts](src/engine/score.ts) picks the pieces and [src/music.ts](src/music.ts) plays them, keeping only the current room, its layers and the next room in memory. On visionOS, [Orchestra.swift](../Game/Audio/Orchestra.swift) streams the same files.
 
 GarageBand plays all the instruments. The files in [Scripts/Music](../Scripts/Music) open in it as MIDI, one track per part. To change the music, edit [score.py](../Scripts/Music/score.py) and run it from the repository root on a Mac with GarageBand installed, the screen unlocked and Accessibility access for your terminal. It takes about two minutes and leaves untitled projects in `~/Music/GarageBand`, which you can delete.
 
@@ -109,8 +107,7 @@ After you rebake lighting with `Scripts/bake.sh`, run `npm run lightmaps`. Brows
 ## Differences from visionOS
 
 - On visionOS, gaze targets objects. On Quest, a controller or hand ray does the targeting.
-- The sights outside the windows, the reading glass and the place beyond the last door exist only in this version.
-- The visionOS app plays one 40-second loop everywhere instead of the score above.
-- Audio is spatialized with Web Audio HRTF panning, without RealityKit's room reverb.
-- A plaque of engraved text replaces the console. It and the folio are canvas textures instead of SwiftUI views. Their text uses the headset's serif and sans-serif system fonts.
+- Audio is spatialized with Web Audio HRTF panning. A short synthesized echo stands in for RealityKit's room reverb.
+- The plaque and the folio are canvas textures instead of SwiftUI views. Their text uses the headset's serif and sans-serif system fonts.
+- VoiceOver works only in the visionOS app.
 - Progress saves in the browser's local storage for the site you play from.
